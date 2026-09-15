@@ -1,0 +1,20 @@
+{
+  "name": "pi-research-tools",
+  "version": "0.1.0",
+  "description": "Academic paper search (arXiv, Semantic Scholar, OpenAlex, GARUDA, IEEE) + arXiv PDF download for pi",
+  "type": "module",
+  "pi": {
+    "extensions": ["src/index.ts"]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "*"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "vitest": "^5.0.0"
+  }
+}
