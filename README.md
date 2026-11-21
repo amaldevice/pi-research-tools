@@ -4,10 +4,11 @@ Academic research tools for [pi](https://github.com/earendil-works/pi-coding-age
 
 | Tool | Description |
 |---|---|
-| `academic_search` | Papers from arXiv, Semantic Scholar, OpenAlex, GARUDA (Indonesian journals), IEEE Xplore. `provider: "auto"` fans out across all sources, merges, and dedups by URL. |
-| `download_paper` | Download an arXiv paper PDF to `~/Downloads/arxiv/` (ID or URL). |
+| `academic_search` | arXiv, Semantic Scholar, OpenAlex, GARUDA, IEEE. `provider: "auto"` fans out, merges, dedups. IEEE = REST, not Playwright. |
+| `garuda_detail` | Full GARUDA article page (abstract, authors, PDF, citation) by id or URL. Plain `fetch`. |
+| `download_paper` | arXiv PDF → `~/Downloads/arxiv/`. |
 
-All providers are keyless — no API keys or config needed.
+All providers keyless — no API keys or config needed.
 
 ## Install
 
