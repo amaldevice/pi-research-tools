@@ -1,8 +1,9 @@
 {
   "name": "pi-research-tools",
   "version": "0.1.0",
-  "description": "Academic paper search (arXiv, Semantic Scholar, OpenAlex, GARUDA, IEEE) + GARUDA detail + arXiv PDF download for pi",
+  "description": "Academic research tools for pi: paper search across arXiv, Semantic Scholar, OpenAlex, GARUDA, and IEEE, plus GARUDA detail and arXiv PDF download",
   "type": "module",
+  "private": true,
   "pi": {
     "extensions": ["src/index.ts"]
   },
