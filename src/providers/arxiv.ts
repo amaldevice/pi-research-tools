@@ -4,7 +4,7 @@ import { PROVIDER_TIMEOUT_MS } from "./timeouts.js";
 // arXiv API — free, keyless, XML Atom feed
 // Docs: https://info.arxiv.org/help/api/user-manual.html
 // Terms of Use allow one request every three seconds on a single connection.
-const ARXIV_API = "http://export.arxiv.org/api/query";
+export const ARXIV_API = "http://export.arxiv.org/api/query";
 const MIN_INTERVAL_MS = 3000;
 
 /** Reserved time of the most recent request, including queued ones. */
@@ -26,18 +26,26 @@ async function waitForSlot(): Promise<void> {
   if (wait > 0) await new Promise<void>((resolve) => setTimeout(resolve, wait));
 }
 
+/**
+ * The only way to reach the arXiv query API. Search and detail both go through
+ * here, so neither can bypass the three-second slot.
+ */
+export async function arxivFetch(url: string, init: RequestInit): Promise<Response> {
+  await waitForSlot();
+  return fetch(url, init);
+}
+
 export async function arxivSearch(
   query: string,
   opts: { numResults?: number }
 ): Promise<Paper[]> {
-  await waitForSlot();
   const url = new URL(ARXIV_API);
   url.searchParams.set("search_query", `all:${query}`);
   url.searchParams.set("start", "0");
   url.searchParams.set("max_results", String(opts.numResults ?? 5));
   url.searchParams.set("sortBy", "relevance");
 
-  const res = await fetch(url.toString(), {
+  const res = await arxivFetch(url.toString(), {
     headers: { Accept: "application/atom+xml" },
     signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS.arxiv),
   });

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { academicSearchTool } from "./tools/academic-search.js";
 import { arxivSearch, resetArxivThrottle } from "./providers/arxiv.js";
+import { resolvePaperDetail } from "./tools/paper-detail.js";
 
 const arxivXml = readFileSync(new URL("./providers/fixtures/arxiv-search.xml", import.meta.url), "utf8");
 const crossrefJson = readFileSync(new URL("./providers/fixtures/crossref-search.json", import.meta.url), "utf8");
@@ -100,6 +101,38 @@ describe("arXiv throttle", () => {
 
     await vi.advanceTimersByTimeAsync(1);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    await Promise.all([first, second]);
+
+    expect(realElapsedMs(realStart)).toBeLessThan(500);
+  });
+
+  it("reserves a slot for an arXiv detail lookup as well as a search", async () => {
+    vi.useFakeTimers();
+    const feed = `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">
+      <entry><id>http://arxiv.org/abs/2005.11401v1</id><title>Detail Paper</title>
+      <summary>Summary.</summary></entry></feed>`;
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("export.arxiv.org")) return new Response(feed);
+      return jsonResponse({ data: [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const arxivCalls = () => fetchMock.mock.calls
+      .filter((call) => String(call[0]).includes("export.arxiv.org")).length;
+    const realStart = realHrtimeBigInt();
+
+    const first = resolvePaperDetail("2005.11401");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(arxivCalls()).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(999);
+    const second = resolvePaperDetail("2005.11401");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(arxivCalls()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1998);
+    expect(arxivCalls()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(arxivCalls()).toBe(2);
     await Promise.all([first, second]);
 
     expect(realElapsedMs(realStart)).toBeLessThan(500);

@@ -1,5 +1,6 @@
 import { Value } from "typebox/value";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetArxivThrottle } from "../providers/arxiv.js";
 import { detectIdentifier } from "../identifiers.js";
 import { paperDetailTool } from "./paper-detail.js";
 import registerExtension from "../index.js";
@@ -106,6 +107,11 @@ const garudaHtml = `
 </div>
 `;
 
+beforeEach(() => {
+  // Detail lookups now share the arXiv throttle; reset it so offline tests stay instant.
+  resetArxivThrottle();
+});
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -190,6 +196,104 @@ describe("paper_detail tool", () => {
     expect(paper.arxivId).toBe("2005.11401");
     expect(paper.providers).toContain("arxiv");
     expect(Value.Check(paperDetailTool.outputSchema, result.structuredContent)).toBe(true);
+  });
+
+  it("resolves the arXiv DOI and queries Crossref and OpenAlex by DOI", async () => {
+    const arxivXml = `<?xml version="1.0"?>
+<feed xmlns:arxiv="http://arxiv.org/schemas/atom">
+<entry>
+  <id>http://arxiv.org/abs/2005.11401v1</id>
+  <title>arXiv Title</title>
+  <summary>arXiv summary.</summary>
+  <arxiv:doi>10.5678/xyz</arxiv:doi>
+</entry>
+</feed>`;
+    const crossrefByDoi = {
+      status: "ok",
+      message: {
+        DOI: "10.5678/xyz",
+        title: ["Crossref Journal Title"],
+        author: [{ given: "Ada", family: "Lovelace" }],
+        "container-title": ["Crossref Journal"],
+        published: { "date-parts": [[2021, 1, 1]] },
+        URL: "https://doi.org/10.5678/xyz",
+      },
+    };
+    const openalexByDoi = {
+      id: "https://openalex.org/W9",
+      doi: "https://doi.org/10.5678/xyz",
+      title: "OpenAlex Title",
+      publication_year: 2021,
+      cited_by_count: 7,
+      authorships: [],
+      open_access: { oa_url: "https://oa.example/full.pdf" },
+    };
+    const { calls } = stubFetch([
+      [/export\.arxiv\.org\/api\/query/, arxivXml],
+      [/api\.crossref\.org\/works\/10\.5678/, crossrefByDoi],
+      [/api\.openalex\.org\/works\/https:\/\/doi\.org\/10\.5678/, openalexByDoi],
+      [/api\.semanticscholar\.org\/graph\/v1\/paper\//, { data: [] }],
+    ]);
+
+    const result = await paperDetailTool.execute("call-1", { id: "2005.11401" });
+    const paper = result.structuredContent!.paper;
+
+    expect(paper.title).toBe("Crossref Journal Title");
+    expect(paper.authors).toEqual(["Ada Lovelace"]);
+    expect(paper.year).toBe(2021);
+    expect(paper.venue).toBe("Crossref Journal");
+    expect(paper.doi).toBe("10.5678/xyz");
+    expect(paper.pdfUrl).toBe("https://oa.example/full.pdf");
+    expect(paper.arxivId).toBe("2005.11401");
+    expect(paper.providers).toEqual(["crossref", "openalex", "arxiv"]);
+    expect(result.structuredContent!.errors).toEqual([]);
+    expect(calls.some((url) => url.includes("query.bibliographic"))).toBe(false);
+    expect(calls.some((url) => url.includes("api.openalex.org/works?"))).toBe(false);
+  });
+
+  it("falls back to Semantic Scholar's DOI when the arXiv record has none", async () => {
+    const arxivXml = `<?xml version="1.0"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+<entry><id>http://arxiv.org/abs/2005.11401v1</id><title>arXiv Title</title></entry>
+</feed>`;
+    const crossrefByDoi = {
+      status: "ok",
+      message: { DOI: "10.5678/xyz", title: ["Crossref Journal Title"], author: [] },
+    };
+    const { calls } = stubFetch([
+      [/export\.arxiv\.org\/api\/query/, arxivXml],
+      [/api\.crossref\.org\/works\/10\.5678/, crossrefByDoi],
+      [/api\.openalex\.org\/works\/https:\/\/doi\.org\/10\.5678/, { results: [] }],
+      [/api\.semanticscholar\.org\/graph\/v1\/paper\//, {
+        ...s2Paper,
+        externalIds: { DOI: "10.5678/xyz", ArXiv: "2005.11401v2" },
+      }],
+    ]);
+
+    const result = await paperDetailTool.execute("call-1", { id: "2005.11401" });
+
+    expect(result.structuredContent!.paper.title).toBe("Crossref Journal Title");
+    expect(calls.some((url) => url.includes("api.crossref.org/works/10.5678%2Fxyz"))).toBe(true);
+  });
+
+  it("keeps the arXiv record and reports skipped DOI lookups when no DOI is found", async () => {
+    const arxivXml = `<?xml version="1.0"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+<entry><id>http://arxiv.org/abs/2005.11402v1</id><title>arXiv Only</title></entry>
+</feed>`;
+    const { calls } = stubFetch([
+      [/export\.arxiv\.org\/api\/query/, arxivXml],
+      [/api\.semanticscholar\.org\/graph\/v1\/paper\//, { data: [] }],
+    ]);
+
+    const result = await paperDetailTool.execute("call-1", { id: "2005.11402" });
+
+    expect(result.structuredContent!.paper.arxivId).toBe("2005.11402");
+    expect(result.structuredContent!.errors).toEqual([
+      { provider: "crossref", message: "no DOI in arXiv or Semantic Scholar response; skipped DOI-based lookup" },
+      { provider: "openalex", message: "no DOI in arXiv or Semantic Scholar response; skipped DOI-based lookup" },
+    ]);
+    expect(calls).toHaveLength(2);
   });
 
   it("falls back to Semantic Scholar for the PDF when OpenAlex has no open-access URL", async () => {

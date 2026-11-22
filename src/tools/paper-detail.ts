@@ -5,7 +5,7 @@ import { Paper, ProviderError } from "../types.js";
 import { parseCrossrefResponse } from "../providers/crossref.js";
 import { parseOpenAlexResponse } from "../providers/openalex.js";
 import { parseSemanticScholarResponse } from "../providers/semantic-scholar.js";
-import { parseArxivXml } from "../providers/arxiv.js";
+import { ARXIV_API, arxivFetch, parseArxivXml } from "../providers/arxiv.js";
 import { fetchGarudaDetail, garudaDetailUrl, type GarudaDetail } from "../providers/garuda-detail.js";
 import { renderPapers } from "../render.js";
 
@@ -42,7 +42,9 @@ async function semanticScholarBy(kind: "DOI" | "ARXIV", value: string): Promise<
 }
 
 async function arxivById(id: string): Promise<Paper[]> {
-  const res = await fetch(`http://export.arxiv.org/api/query?id_list=${encodeURIComponent(id)}`, {
+  const url = new URL(ARXIV_API);
+  url.searchParams.set("id_list", id);
+  const res = await arxivFetch(url.toString(), {
     headers: { Accept: "application/atom+xml" },
     signal: AbortSignal.timeout(TIMEOUT),
   });
@@ -129,7 +131,8 @@ export async function resolvePaperDetail(id: string): Promise<{ paper: Paper; er
 
   const groups: ProviderPapers[] = [];
   const errors: ProviderError[] = [];
-  const collect = async (lookups: Lookup[]) => {
+  const collect = async (lookups: Lookup[]): Promise<Paper[]> => {
+    const collected: Paper[] = [];
     const settled = await Promise.allSettled(lookups.map((lookup) => lookup.load()));
     settled.forEach((outcome, i) => {
       const { provider } = lookups[i];
@@ -137,8 +140,10 @@ export async function resolvePaperDetail(id: string): Promise<{ paper: Paper; er
         errors.push({ provider, message: messageOf(outcome.reason) });
       } else if (outcome.value.length > 0) {
         groups.push({ provider, papers: outcome.value });
+        collected.push(...outcome.value);
       }
     });
+    return collected;
   };
 
   if (identifier.type === "garuda") {
@@ -162,12 +167,23 @@ export async function resolvePaperDetail(id: string): Promise<{ paper: Paper; er
       ]);
     }
   } else if (identifier.type === "arxiv") {
-    await collect([
+    // arXiv and S2 are the only lookups that can supply a DOI here. Querying
+    // Crossref/OpenAlex by the arXiv id returns an unrelated record (rows=1),
+    // so resolve the DOI first and use it for the bibliographic providers.
+    const preprintPapers = await collect([
       { provider: "arxiv", load: () => arxivById(identifier.value) },
-      { provider: "crossref", load: () => crossrefSearchById(identifier.value) },
-      { provider: "openalex", load: () => openalexSearchById(identifier.value) },
       { provider: "semantic-scholar", load: () => semanticScholarBy("ARXIV", identifier.value) },
     ]);
+    const doi = preprintPapers.find((paper) => paper.doi)?.doi;
+    if (doi) {
+      await collect([
+        { provider: "crossref", load: () => crossrefByDoi(doi) },
+        { provider: "openalex", load: () => openalexByDoi(doi) },
+      ]);
+    } else {
+      const message = "no DOI in arXiv or Semantic Scholar response; skipped DOI-based lookup";
+      errors.push({ provider: "crossref", message }, { provider: "openalex", message });
+    }
   } else {
     const doi = identifier.value;
     await collect([
@@ -188,21 +204,6 @@ export async function resolvePaperDetail(id: string): Promise<{ paper: Paper; er
       ? papers.find((candidate) => candidate.doi === identifier.value) ?? papers[0]
       : papers[0];
   return { paper, errors };
-}
-
-// Search-shaped lookups reuse the existing parsers; mapping stays out of rendering.
-async function crossrefSearchById(id: string): Promise<Paper[]> {
-  const data = await json(
-    `https://api.crossref.org/works?query.bibliographic=${encodeURIComponent(id)}&rows=1`
-  );
-  return parseCrossrefResponse(data, 1);
-}
-
-async function openalexSearchById(id: string): Promise<Paper[]> {
-  const data = await json(
-    `https://api.openalex.org/works?search=${encodeURIComponent(id)}&per_page=1`
-  );
-  return parseOpenAlexResponse(data, 1);
 }
 
 export const paperDetailTool = {
