@@ -88,10 +88,21 @@ describe("alpha_search tool", () => {
     const result = await alphaSearchTool.execute("call-1", { query: "rag" });
 
     expect(result.content[0].text).toBe(
-      renderPapers(result.structuredContent.results, result.structuredContent.errors)
+      "Mode: semantic\n" + renderPapers(result.structuredContent.results, result.structuredContent.errors)
     );
     expect(result.content[0].text).toContain("### 1. Gated attention for long-context models");
     expect(result.content[0].text).toContain("URL: https://www.alphaxiv.org/paper/2501.12345");
+  });
+
+  it("shows the selected mode in the rendering without inventing result differences", async () => {
+    stubFetch();
+    const semantic = await alphaSearchTool.execute("call-1", { query: "rag", mode: "semantic" });
+    stubFetch();
+    const agentic = await alphaSearchTool.execute("call-2", { query: "rag", mode: "agentic" });
+
+    expect(agentic.content[0].text).toContain("Mode: agentic");
+    expect(agentic.content[0].text).not.toContain("Mode: semantic");
+    expect(agentic.structuredContent.results).toEqual(semantic.structuredContent.results);
   });
 
   it("reports a fetch failure in errors with no results", async () => {
@@ -107,7 +118,7 @@ describe("alpha_search tool", () => {
       errors: [{ provider: "alphaxiv", message: "alphaXiv offline" }],
     });
     expect(Value.Check(alphaSearchTool.outputSchema, result.structuredContent)).toBe(true);
-    expect(result.content[0].text).toBe("Error: [alphaxiv] alphaXiv offline");
+    expect(result.content[0].text).toBe("Mode: semantic\nError: [alphaxiv] alphaXiv offline");
   });
 
   it("reports an HTTP failure in errors with no results", async () => {

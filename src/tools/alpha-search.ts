@@ -37,7 +37,7 @@ export const alphaSearchTool = {
       const results = await alphaxivSearch(query, { mode });
       const payload: AlphaSearchPayload = { query, results, errors: [] };
       return {
-        content: [{ type: "text" as const, text: renderPapers(results, payload.errors) }],
+        content: [{ type: "text" as const, text: `Mode: ${mode}\n` + renderPapers(results, payload.errors) }],
         structuredContent: payload,
         isError: false,
         details: {},
@@ -47,7 +47,7 @@ export const alphaSearchTool = {
       const errors = [{ provider: "alphaxiv", message }];
       const payload: AlphaSearchPayload = { query, results: [], errors };
       return {
-        content: [{ type: "text" as const, text: renderPapers([], errors) }],
+        content: [{ type: "text" as const, text: `Mode: ${mode}\n` + renderPapers([], errors) }],
         structuredContent: payload,
         isError: false,
         details: {},
