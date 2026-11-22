@@ -1,22 +1,15 @@
 import type { AcademicSearchPayload, Paper, ProviderError } from "./types.js";
-import { arxivSearch } from "./providers/arxiv.js";
-import { crossrefSearch } from "./providers/crossref.js";
-import { openalexSearch } from "./providers/openalex.js";
-import { semanticScholarSearch } from "./providers/semantic-scholar.js";
-import { garudaSearch } from "./providers/garuda.js";
-import { ieeeSearch } from "./providers/ieee.js";
-import { PROVIDER_TIMEOUT_MS } from "./providers/timeouts.js";
+import {
+  ACADEMIC_PROVIDERS,
+  callProvider,
+  FANOUT_PROVIDERS,
+  PROVIDER_PRIORITY,
+  PROVIDER_TIMEOUT_MS,
+  type AcademicProvider,
+} from "./providers/registry.js";
 
-/** Every name the tool's `provider` parameter accepts. Stable for downstream tickets. */
-export const ACADEMIC_PROVIDERS = [
-  "arxiv", "semantic-scholar", "openalex", "garuda", "ieee", "crossref",
-] as const;
-export type AcademicProvider = (typeof ACADEMIC_PROVIDERS)[number];
-
-/** Every provider wired into the fan-out. */
-export const FANOUT_PROVIDERS = [
-  "crossref", "openalex", "semantic-scholar", "arxiv", "garuda", "ieee",
-] as const;
+export { ACADEMIC_PROVIDERS, FANOUT_PROVIDERS, PROVIDER_PRIORITY };
+export type { AcademicProvider };
 
 /** Providers attempted for a call; 'auto' means the whole fan-out. */
 export function attemptedProviders(provider?: AcademicProvider | "auto"): AcademicProvider[] {
@@ -50,33 +43,8 @@ export interface MergePapersOptions {
   truncateAbstract?: boolean;
 }
 
-const PROVIDER_PRIORITY: Record<string, number> = {
-  crossref: 0,
-  openalex: 1,
-  "semantic-scholar": 2,
-  arxiv: 3,
-  ieee: 4,
-  garuda: 5,
-};
-
 function rank(provider: string): number {
   return PROVIDER_PRIORITY[provider] ?? 99;
-}
-
-function callProvider(
-  name: AcademicProvider,
-  query: string,
-  numResults?: number
-): Promise<Paper[]> {
-  switch (name) {
-    case "arxiv": return arxivSearch(query, { numResults });
-    case "crossref": return crossrefSearch(query, { numResults });
-    case "openalex": return openalexSearch(query, { numResults });
-    case "semantic-scholar": return semanticScholarSearch(query, { numResults });
-    case "garuda": return garudaSearch(query, { numResults });
-    case "ieee": return ieeeSearch(query, { numResults });
-    default: throw new Error(`${name} is not wired into the fan-out yet`);
-  }
 }
 
 /**
