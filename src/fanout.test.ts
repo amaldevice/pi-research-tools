@@ -257,4 +257,44 @@ describe("graded isError", () => {
     await vi.advanceTimersByTimeAsync(2000);
     await assertion;
   });
+
+  it("counts a 200-with-empty-results provider as a failure when grading isError", async () => {
+    stubProviders({
+      crossref: () => Promise.resolve(jsonResponse({ message: { items: [{
+        DOI: "10.1000/one", title: ["Only Paper"], author: [],
+      }] } })),
+      openalex: async () => { throw new Error("OpenAlex offline"); },
+      semanticScholar: async () => { throw new Error("S2 offline"); },
+      arxiv: () => Promise.resolve(new Response(EMPTY_ARXIV_XML)),
+      garuda: () => Promise.resolve(new Response("<html></html>")),
+      ieee: () => Promise.resolve(jsonResponse({ records: [] })),
+    });
+
+    const result = await academicSearchTool.execute("call-1", { query: "rag" });
+
+    expect(result.structuredContent.providers).toEqual(["crossref"]);
+    expect(result.structuredContent.results).toHaveLength(1);
+    expect(result.structuredContent.errors).toEqual([
+      { provider: "openalex", message: "OpenAlex offline" },
+      { provider: "semantic-scholar", message: "S2 offline" },
+      { provider: "arxiv", message: "no papers returned" },
+      { provider: "garuda", message: "no papers returned" },
+      { provider: "ieee", message: "no papers returned" },
+    ]);
+    expect(result.isError).toBe(true);
+  });
+
+  it("throws when every provider answers 200 but none returns a paper", async () => {
+    stubProviders({
+      crossref: () => Promise.resolve(jsonResponse({ message: { items: [] } })),
+      openalex: () => Promise.resolve(jsonResponse({ results: [] })),
+      semanticScholar: () => Promise.resolve(jsonResponse({ data: [] })),
+      arxiv: () => Promise.resolve(new Response(EMPTY_ARXIV_XML)),
+      garuda: () => Promise.resolve(new Response("<html></html>")),
+      ieee: () => Promise.resolve(jsonResponse({ records: [] })),
+    });
+
+    await expect(academicSearchTool.execute("call-1", { query: "rag" }))
+      .rejects.toThrow(/all 6 providers failed/);
+  });
 });

@@ -92,7 +92,10 @@ describe("academic_search tool", () => {
     expect(Value.Check(AcademicSearchPayload, payload)).toBe(true);
     expect(payload.query).toBe("retrieval augmented generation");
     expect(payload.providers).toEqual(["crossref", "openalex", "semantic-scholar", "arxiv"]);
-    expect(payload.errors).toEqual([]);
+    expect(payload.errors).toEqual([
+      { provider: "garuda", message: "no papers returned" },
+      { provider: "ieee", message: "no papers returned" },
+    ]);
     expect(payload.results.length).toBeGreaterThan(0);
     expect(result.content[0].text).toContain("### 1. Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks");
     expect(result.content[0].text).toContain("URL: https://doi.org/10.48550/arXiv.2005.11401");
@@ -187,6 +190,8 @@ describe("academic_search tool", () => {
     expect(Value.Check(AcademicSearchPayload, result.structuredContent)).toBe(true);
     expect(result.structuredContent.errors).toEqual([
       { provider: "crossref", message: "Crossref offline" },
+      { provider: "garuda", message: "no papers returned" },
+      { provider: "ieee", message: "no papers returned" },
     ]);
     expect(result.structuredContent.providers).toEqual(["openalex", "semantic-scholar", "arxiv"]);
     expect(result.structuredContent.results).toHaveLength(7);
@@ -458,6 +463,8 @@ describe("academic_search tool", () => {
     expect(Value.Check(AcademicSearchPayload, result.structuredContent)).toBe(true);
     expect(result.structuredContent.errors).toEqual([
       { provider: "semantic-scholar", message: "S2 offline" },
+      { provider: "garuda", message: "no papers returned" },
+      { provider: "ieee", message: "no papers returned" },
     ]);
     expect(result.structuredContent.providers).toEqual(["crossref", "openalex", "arxiv"]);
     expect(result.structuredContent.results.length).toBeGreaterThan(0);
@@ -471,21 +478,14 @@ describe("academic_search tool", () => {
 // --- #17: GARUDA + IEEE fan-out ---------------------------------------------
 
 describe("academic_search tool with GARUDA and IEEE", () => {
-  it("returns no papers and no errors when GARUDA has no articles", async () => {
+  it("treats a single provider's empty 200 as a total failure", async () => {
     stubProviders();
 
-    const result = await academicSearchTool.execute("call-1", {
+    await expect(academicSearchTool.execute("call-1", {
       query: "rag",
       numResults: 20,
       provider: "garuda",
-    });
-
-    expect(Value.Check(AcademicSearchPayload, result.structuredContent)).toBe(true);
-    expect(result.structuredContent.results).toEqual([]);
-    expect(result.structuredContent.providers).toEqual([]);
-    expect(result.structuredContent.errors).toEqual([]);
-    expect(result.content[0].text).toBe("");
-    expect(result.isError).toBe(false);
+    })).rejects.toThrow(/all 1 providers failed/);
   });
 
   it("maps GARUDA fields into clean Papers, keeping a no-DOI article and a bare DOI", async () => {
@@ -583,7 +583,12 @@ describe("academic_search tool with GARUDA and IEEE", () => {
     expect(fetchMock).toHaveBeenCalledTimes(6);
     const payload = result.structuredContent;
     expect(payload.providers).toEqual(["garuda", "ieee"]);
-    expect(payload.errors).toEqual([]);
+    expect(payload.errors).toEqual([
+      { provider: "crossref", message: "no papers returned" },
+      { provider: "openalex", message: "no papers returned" },
+      { provider: "semantic-scholar", message: "no papers returned" },
+      { provider: "arxiv", message: "no papers returned" },
+    ]);
     expect(payload.results).toHaveLength(4);
 
     const merged = payload.results.find(

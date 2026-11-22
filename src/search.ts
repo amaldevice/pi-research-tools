@@ -24,18 +24,16 @@ export function attemptedProviders(provider?: AcademicProvider | "auto"): Academ
 }
 
 /**
- * `isError` is reserved for results that would mislead: no provider answered, or
- * fewer than half answered with fewer than three papers between them. A total
- * failure is reported separately so it can throw instead of returning a payload.
+ * `isError` is reserved for results that would mislead: no provider returned a
+ * paper, or fewer than three returned papers with fewer than three papers between
+ * them. An empty 200 counts as a failure, so `providers` is the success measure.
  */
 export function gradeFanout(
-  payload: AcademicSearchPayload,
-  attempted: number
+  payload: AcademicSearchPayload
 ): { isError: boolean; totalFailure: boolean } {
-  const failed = new Set(payload.errors.map((error) => error.provider)).size;
-  const succeeded = attempted - failed;
+  const succeeded = payload.providers.length;
   return {
-    isError: succeeded === 0 || (succeeded < attempted / 2 && payload.results.length < 3),
+    isError: succeeded === 0 || (succeeded < 3 && payload.results.length < 3),
     totalFailure: succeeded === 0,
   };
 }
@@ -185,6 +183,8 @@ export async function academicSearch(
     } else if (outcome.value.length > 0) {
       groups.push({ provider: name, papers: outcome.value });
       providers.push(name);
+    } else {
+      errors.push({ provider: name, message: "no papers returned" });
     }
   });
 
@@ -194,7 +194,7 @@ export async function academicSearch(
     results: mergePapers(groups, { limit: numResults }),
     errors,
   };
-  if (gradeFanout(payload, names.length).totalFailure) {
+  if (gradeFanout(payload).totalFailure) {
     throw new Error(
       `academic_search: all ${names.length} providers failed (${errors
         .map((error) => `${error.provider}: ${error.message}`)
