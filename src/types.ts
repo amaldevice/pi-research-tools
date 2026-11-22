@@ -33,6 +33,21 @@ export const AcademicSearchPayload = Type.Object({
 });
 export type AcademicSearchPayload = Static<typeof AcademicSearchPayload>;
 
+/** A HuggingFace model, dataset or space returned by hf_search. */
+export const HfRepo = Type.Object({
+  id: Type.String({ description: "e.g. 'Qwen/Qwen3.8-27B'." }),
+  type: Type.String({ description: "model | dataset | space" }),
+  downloads: Type.Optional(Type.Number()),
+  likes: Type.Optional(Type.Number()),
+  pipelineTag: Type.Optional(Type.String()),
+  library: Type.Optional(Type.String()),
+  lastModified: Type.Optional(Type.String({ description: "ISO 8601." })),
+  license: Type.Optional(Type.String({ description: "Harvested from tags[], e.g. 'apache-2.0'." })),
+  baseModel: Type.Optional(Type.String({ description: "Harvested from tags[], e.g. 'Qwen/Qwen3.8-27B'." })),
+  gated: Type.Boolean(),
+});
+export type HfRepo = Static<typeof HfRepo>;
+
 // Legacy shapes, still used by providers not yet migrated to Paper (#16/#17).
 export interface SearchResult {
   title: string;
