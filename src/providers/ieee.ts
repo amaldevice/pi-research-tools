@@ -1,4 +1,5 @@
 import type { Paper } from "../types.js";
+import { bareDoi, clean } from "../text.js";
 import { PROVIDER_TIMEOUT_MS } from "./timeouts.js";
 
 // IEEE Xplore — internal REST API, keyless
@@ -54,7 +55,7 @@ export function parseIeeeResponse(data: any, limit = 5): Paper[] {
     const authors: string[] = (record.authors ?? [])
       .map((author: any) => clean(author?.preferredName ?? ""))
       .filter(Boolean);
-    const doi = bareDoi(record.doi);
+    const doi = bareDoi(record.doi, true);
     const articleNumber = clean(String(record.articleNumber ?? ""));
     const year = record.publicationYear;
     const venue = clean(record.publicationTitle ?? "") || undefined;
@@ -75,11 +76,4 @@ export function parseIeeeResponse(data: any, limit = 5): Paper[] {
   return papers;
 }
 
-function bareDoi(doi?: string): string | undefined {
-  if (!doi) return undefined;
-  return doi.trim().replace(/^https?:\/\/(dx\.)?doi\.org\//, "").replace(/[.,;)\]]+$/, "") || undefined;
-}
 
-function clean(value: string): string {
-  return value.replace(/\s+/g, " ").trim();
-}

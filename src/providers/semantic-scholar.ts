@@ -1,4 +1,5 @@
 import type { Paper } from "../types.js";
+import { bareDoi, clean } from "../text.js";
 import { PROVIDER_TIMEOUT_MS } from "./timeouts.js";
 
 // Semantic Scholar Graph API — free, keyless (rate-limited)
@@ -72,11 +73,4 @@ function bareArxivId(raw?: string): string | undefined {
   return clean(raw).replace(/v\d+$/, "") || undefined;
 }
 
-function bareDoi(doi?: string): string | undefined {
-  if (!doi) return undefined;
-  return doi.trim().replace(/^https?:\/\/(dx\.)?doi\.org\//, "") || undefined;
-}
 
-function clean(value: string): string {
-  return value.replace(/\s+/g, " ").trim();
-}

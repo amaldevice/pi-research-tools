@@ -1,4 +1,5 @@
 import type { Paper } from "../types.js";
+import { bareDoi, clean } from "../text.js";
 import { PROVIDER_TIMEOUT_MS } from "./timeouts.js";
 
 // Crossref REST API — free, keyless (polite pool when CROSSREF_MAILTO is set)
@@ -59,11 +60,6 @@ export function parseCrossrefResponse(data: any, limit = 5): Paper[] {
   return papers;
 }
 
-function bareDoi(doi?: string): string | undefined {
-  if (!doi) return undefined;
-  return doi.trim().replace(/^https?:\/\/(dx\.)?doi\.org\//, "") || undefined;
-}
-
 function stripHtml(value: string): string {
   return value
     .replace(/<[^>]*>/g, " ")
@@ -74,8 +70,4 @@ function stripHtml(value: string): string {
       };
       return entities[entity] ?? entity;
     });
-}
-
-function clean(value: string): string {
-  return value.replace(/\s+/g, " ").trim();
 }

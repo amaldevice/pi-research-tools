@@ -2,30 +2,15 @@ import { Type } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { Paper, ProviderError } from "../types.js";
 import { Paper as PaperSchema } from "../types.js";
+import { fail, messageOf, renderErrors } from "../errors.js";
+import { clean as sharedClean, doiFromInput } from "../text.js";
 import { renderPapers } from "../render.js";
 import { parseOpenAlexResponse } from "../providers/openalex.js";
 
 type Direction = "backward" | "forward" | "both";
 
-/** Accept a bare DOI or a doi.org/doi: URL. */
-function bareDoi(id: string): string {
-  return id.trim().replace(/^(?:(?:https?:\/\/)?(?:dx\.)?doi\.org\/|doi:\s*)/i, "");
-}
-
 function clean(value: string): string {
-  return value.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function fail(message: string) {
-  return {
-    content: [{ type: "text" as const, text: message }],
-    isError: true as const,
-    details: {},
-  };
+  return sharedClean(value.replace(/<[^>]*>/g, " "));
 }
 
 /** Crossref reference entries are partial records; a string may arrive as a one-item array. */
@@ -54,13 +39,13 @@ function renderSnowball(
   const forward = renderPapers(citations, []);
   if (direction !== "backward" && forward) lines.push("Forward citations (OpenAlex):", forward);
 
-  for (const error of errors) lines.push(`Error: [${error.provider}] ${error.message}`);
+  lines.push(...renderErrors(errors));
   return lines.join("\n").trim();
 }
 
 /** Map one Crossref reference entry to a Paper. Entries with no DOI are kept, not dropped. */
 function crossrefReferenceToPaper(entry: any): Paper {
-  const doi = bareDoi(firstText(entry?.DOI));
+  const doi = doiFromInput(firstText(entry?.DOI));
   const author = entry?.author;
   const authors: string[] = Array.isArray(author)
     ? author
@@ -94,7 +79,7 @@ function crossrefReferenceToPaper(entry: any): Paper {
 
 /** Map the Crossref work that carries the seed to a Paper. */
 function crossrefWorkToPaper(work: any): Paper {
-  const doi = bareDoi(String(work?.DOI ?? ""));
+  const doi = doiFromInput(String(work?.DOI ?? ""));
   const authors: string[] = (work?.author ?? [])
     .map((a: any) => clean([a?.given, a?.family].filter(Boolean).join(" ")))
     .filter(Boolean);
@@ -136,7 +121,7 @@ export const snowballTool = {
     _toolCallId: string,
     params: { id: string; direction?: Direction; numResults?: number }
   ) {
-    const doi = bareDoi(params.id);
+    const doi = doiFromInput(params.id);
     if (!doi) return fail(`Error: could not resolve seed '${params.id}': no DOI found`);
 
     const direction: Direction = params.direction ?? "both";
@@ -157,7 +142,7 @@ export const snowballTool = {
       work = (await res.json())?.message;
       if (!work) throw new Error("Crossref returned no work");
     } catch (error) {
-      return fail(`Error: could not resolve seed '${params.id}': ${errorText(error)}`);
+      return fail(`Error: could not resolve seed '${params.id}': ${messageOf(error)}`);
     }
 
     const seed = crossrefWorkToPaper(work);
@@ -169,7 +154,7 @@ export const snowballTool = {
         ? []
         : rawReferences.slice(0, numResults).map(crossrefReferenceToPaper);
     // Count the whole Crossref list, not just the numResults slice, so paging cannot hide the gap.
-    const withDoi = rawReferences.filter((entry) => Boolean(bareDoi(firstText(entry?.DOI)))).length;
+    const withDoi = rawReferences.filter((entry) => Boolean(doiFromInput(firstText(entry?.DOI)))).length;
 
     // Forward edge needs the OpenAlex work id for this DOI, then the cites: filter.
     let citations: Paper[] = [];
@@ -198,7 +183,7 @@ export const snowballTool = {
         if (!citeRes.ok) throw new Error(`OpenAlex ${citeRes.status}`);
         citations = parseOpenAlexResponse(await citeRes.json(), numResults);
       } catch (error) {
-        errors.push({ provider: "openalex", message: errorText(error) });
+        errors.push({ provider: "openalex", message: messageOf(error) });
       }
     }
 

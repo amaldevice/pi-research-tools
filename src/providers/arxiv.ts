@@ -1,4 +1,5 @@
 import type { Paper } from "../types.js";
+import { bareDoi, clean } from "../text.js";
 import { PROVIDER_TIMEOUT_MS } from "./timeouts.js";
 
 // arXiv API — free, keyless, XML Atom feed
@@ -96,16 +97,7 @@ function bareArxivId(id: string): string | undefined {
   return last || undefined;
 }
 
-function bareDoi(doi?: string): string | undefined {
-  if (!doi) return undefined;
-  return doi.trim().replace(/^https?:\/\/(dx\.)?doi\.org\//, "") || undefined;
-}
-
 function extractTag(xml: string, tag: string): string | undefined {
   const m = xml.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`));
   return m ? m[1].trim() : undefined;
-}
-
-function clean(value: string): string {
-  return value.replace(/\s+/g, " ").trim();
 }

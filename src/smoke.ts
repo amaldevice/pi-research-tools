@@ -2,6 +2,7 @@
  * Manual live check: call each fan-out provider once with a fixed query.
  * Not imported by tests and not run by `npm test` — it uses the network.
  */
+import { messageOf } from "./errors.js";
 import { arxivSearch } from "./providers/arxiv.js";
 import { crossrefSearch } from "./providers/crossref.js";
 import { openalexSearch } from "./providers/openalex.js";
@@ -27,7 +28,7 @@ for (const [name, run] of checks) {
     console.log(`${name}: ok (${papers.length} paper${papers.length === 1 ? "" : "s"})`);
   } catch (error) {
     failed += 1;
-    console.error(`${name}: FAIL ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`${name}: FAIL ${messageOf(error)}`);
   }
 }
 

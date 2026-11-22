@@ -1,4 +1,5 @@
 import { Type } from "typebox";
+import { fail, messageOf } from "../errors.js";
 import { detectIdentifier, normalizeDoi, type Identifier } from "../identifiers.js";
 import { mergePapers, type ProviderPapers } from "../search.js";
 import { Paper, ProviderError } from "../types.js";
@@ -104,18 +105,6 @@ async function resolveUrl(url: string): Promise<Identifier> {
   return { type: "unknown", message: `Could not resolve ${url} to a DOI, arXiv id, or GARUDA id.` };
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function fail(message: string) {
-  return {
-    content: [{ type: "text" as const, text: message }],
-    isError: true as const,
-    details: {},
-  };
-}
-
 /**
  * Resolve one identifier to a single, fully merged Paper. Field precedence lives in
  * `mergePapers`: Crossref for bibliographic fields, arXiv then S2 for arxivId,
@@ -212,7 +201,7 @@ export const paperDetailTool = {
   description:
     "Resolve one identifier — a DOI, arXiv id, GARUDA id/URL, or a paper URL — to a complete record. " +
     "Fans out across Crossref, OpenAlex, Semantic Scholar (and arXiv for arXiv ids), merges fields by " +
-    "source quality, and returns the full untruncated abstract.",
+    "provider quality, and returns the full untruncated abstract.",
   promptSnippet: "Resolve a DOI, arXiv id, GARUDA id/URL, or paper URL to a full paper record",
   parameters: Type.Object({
     id: Type.String({ description: "DOI, arXiv id, GARUDA id/URL, or a URL to resolve." }),

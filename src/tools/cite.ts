@@ -1,5 +1,6 @@
 import { Type } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
+import { fail, messageOf } from "../errors.js";
 
 const formats = ["apa", "ieee", "vancouver", "chicago", "harvard", "bibtex", "ris", "csl-json"] as const;
 type CiteFormat = (typeof formats)[number];
@@ -24,14 +25,6 @@ function doiUrl(id: string): string {
   return `https://doi.org/${encodeURIComponent(bare)}`;
 }
 
-function fail(message: string) {
-  return {
-    content: [{ type: "text" as const, text: message }],
-    isError: true as const,
-    details: {},
-  };
-}
-
 export const citeTool = {
   name: "cite",
   label: "Cite",
@@ -54,7 +47,7 @@ export const citeTool = {
     try {
       response = await fetch(doiUrl(id), { headers: { Accept: acceptFor(format) } });
     } catch (error) {
-      return fail(`Error: could not resolve DOI ${id}: ${error instanceof Error ? error.message : String(error)}`);
+      return fail(`Error: could not resolve DOI ${id}: ${messageOf(error)}`);
     }
     if (!response.ok) {
       return fail(`Error: could not resolve DOI ${id} (${response.status} ${response.statusText})`);

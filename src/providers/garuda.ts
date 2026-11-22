@@ -1,4 +1,5 @@
 import type { Paper } from "../types.js";
+import { bareDoi, clean } from "../text.js";
 import { PROVIDER_TIMEOUT_MS } from "./timeouts.js";
 
 // GARUDA (Garba Rujukan Digital) — Indonesian academic database
@@ -60,7 +61,7 @@ export function parseGarudaHtml(html: string, limit = 5): Paper[] {
     const abstract = abstractMatch ? clean(stripTags(abstractMatch[1])) : "";
 
     // DOI: keep articles without one, since dedup falls back to normalized title.
-    const doi = bareDoi(item.match(/DOI:\s*([^\s<]+)/i)?.[1]);
+    const doi = bareDoi(item.match(/DOI:\s*([^\s<]+)/i)?.[1], true);
 
     // PDF link
     const pdfAnchor = anchors.find((m) => /Full PDF/i.test(stripTags(m[2])));
@@ -98,11 +99,6 @@ function absoluteUrl(value: string): string {
   }
 }
 
-function bareDoi(doi?: string): string | undefined {
-  if (!doi) return undefined;
-  return doi.trim().replace(/^https?:\/\/(dx\.)?doi\.org\//, "").replace(/[.,;)\]]+$/, "") || undefined;
-}
-
 function stripTags(html: string): string {
   return html
     .replace(/<[^>]+>/g, "")
@@ -113,8 +109,4 @@ function stripTags(html: string): string {
       };
       return entities[entity] ?? entity;
     });
-}
-
-function clean(value: string): string {
-  return value.replace(/\s+/g, " ").trim();
 }

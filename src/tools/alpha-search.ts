@@ -1,6 +1,7 @@
 import { Type, type Static } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Paper, ProviderError } from "../types.js";
+import { messageOf } from "../errors.js";
 import { renderPapers } from "../render.js";
 import { alphaxivSearch, type AlphaSearchMode } from "../providers/alphaxiv.js";
 
@@ -43,7 +44,7 @@ export const alphaSearchTool = {
         details: {},
       };
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = messageOf(error);
       const errors = [{ provider: "alphaxiv", message }];
       const payload: AlphaSearchPayload = { query, results: [], errors };
       return {

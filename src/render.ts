@@ -1,15 +1,11 @@
 import type { Paper, ProviderError } from "./types.js";
-
-export interface RenderOptions {
-  /** Maximum number of papers to render. Defaults to 10. */
-  limit?: number;
-}
+import { renderErrors } from "./errors.js";
 
 /** The single rendering shared by every tool that returns Paper[]. */
-export function renderPapers(papers: Paper[], errors: ProviderError[], opts: RenderOptions = {}): string {
+export function renderPapers(papers: Paper[], errors: ProviderError[]): string {
   const lines: string[] = [];
 
-  papers.slice(0, opts.limit ?? 10).forEach((paper, i) => {
+  papers.slice(0, 10).forEach((paper, i) => {
     lines.push(`### ${i + 1}. ${paper.title}`);
     lines.push(`URL: ${paper.url}`);
     if (paper.abstract) {
@@ -18,9 +14,7 @@ export function renderPapers(papers: Paper[], errors: ProviderError[], opts: Ren
     lines.push("");
   });
 
-  for (const error of errors) {
-    lines.push(`Error: [${error.provider}] ${error.message}`);
-  }
+  lines.push(...renderErrors(errors));
 
   return lines.join("\n").trim();
 }

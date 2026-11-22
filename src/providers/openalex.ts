@@ -1,4 +1,5 @@
 import type { Paper } from "../types.js";
+import { bareDoi, clean } from "../text.js";
 import { PROVIDER_TIMEOUT_MS } from "./timeouts.js";
 
 // OpenAlex API — free, keyless (api_key when OPENALEX_API_KEY is set)
@@ -75,11 +76,4 @@ export function reconstructAbstract(inverted?: Record<string, number[]>): string
   return pairs.map(([, word]) => word).join(" ");
 }
 
-function bareDoi(doi?: string): string | undefined {
-  if (!doi) return undefined;
-  return doi.trim().replace(/^https?:\/\/(dx\.)?doi\.org\//, "") || undefined;
-}
 
-function clean(value: string): string {
-  return value.replace(/\s+/g, " ").trim();
-}
