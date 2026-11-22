@@ -52,6 +52,39 @@ Or try without installing:
 pi -e /path/to/pi-research-tools
 ```
 
+## CLI
+
+The same seven tools are available as a standalone `pi-research` binary. It needs no pi runtime — only the peer dependencies listed above.
+
+```bash
+# Run from a clone without installing
+npm run research -- search "retrieval augmented generation" --num-results 5
+npm run research -- --help
+
+# Or link the local bin globally (from the repo root)
+npm link
+pi-research search "retrieval augmented generation" --provider arxiv
+```
+
+Subcommands:
+
+```bash
+pi-research search <query> [--num-results N] [--provider auto|arxiv|semantic-scholar|openalex|crossref|garuda|ieee]
+pi-research detail <id>
+pi-research cite <id> --format apa|ieee|vancouver|chicago|harvard|bibtex|ris|csl-json
+pi-research snowball <id> [--direction backward|forward|both] [--num-results N]
+pi-research alpha <query> [--mode semantic|keyword|agentic|both|all]
+pi-research hf <query> [--type model|dataset|space|all] [--num-results N]
+pi-research download <paperId>
+```
+
+The global `--json` flag works in any position and prints the tool's structured payload as pretty JSON instead of the human-readable rendering (it is not meaningful for `download`, which has no payload). Results go to stdout; tool errors go to stderr. Exit codes: `0` success, `1` tool/runtime error, `2` usage error.
+
+```bash
+pi-research search rag --provider arxiv --json
+pi-research cite 10.1145/1327452.1327492 --format bibtex
+```
+
 ## Test
 
 ```bash
