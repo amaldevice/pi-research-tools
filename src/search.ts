@@ -3,6 +3,8 @@ import { arxivSearch } from "./providers/arxiv.js";
 import { crossrefSearch } from "./providers/crossref.js";
 import { openalexSearch } from "./providers/openalex.js";
 import { semanticScholarSearch } from "./providers/semantic-scholar.js";
+import { garudaSearch } from "./providers/garuda.js";
+import { ieeeSearch } from "./providers/ieee.js";
 
 /** Every name the tool's `provider` parameter accepts. Stable for downstream tickets. */
 export const ACADEMIC_PROVIDERS = [
@@ -10,8 +12,10 @@ export const ACADEMIC_PROVIDERS = [
 ] as const;
 export type AcademicProvider = (typeof ACADEMIC_PROVIDERS)[number];
 
-/** Providers wired into the fan-out so far; #17 adds GARUDA and IEEE. */
-export const FANOUT_PROVIDERS = ["crossref", "openalex", "semantic-scholar", "arxiv"] as const;
+/** Every provider wired into the fan-out. */
+export const FANOUT_PROVIDERS = [
+  "crossref", "openalex", "semantic-scholar", "arxiv", "garuda", "ieee",
+] as const;
 
 export interface ProviderPapers {
   provider: string;
@@ -48,6 +52,8 @@ export async function runProvider(
     case "crossref": return crossrefSearch(query, { numResults });
     case "openalex": return openalexSearch(query, { numResults });
     case "semantic-scholar": return semanticScholarSearch(query, { numResults });
+    case "garuda": return garudaSearch(query, { numResults });
+    case "ieee": return ieeeSearch(query, { numResults });
     default: throw new Error(`${name} is not wired into the fan-out yet`);
   }
 }

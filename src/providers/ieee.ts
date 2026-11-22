@@ -1,4 +1,4 @@
-import type { SearchResult, SearchResponse } from "../types.js";
+import type { Paper } from "../types.js";
 
 // IEEE Xplore — internal REST API, keyless
 // Source: ported from mcp-tools/server.py
@@ -7,7 +7,7 @@ const IEEE_SEARCH_URL = "https://ieeexplore.ieee.org/rest/search";
 export async function ieeeSearch(
   query: string,
   opts: { numResults?: number; startYear?: number; endYear?: number }
-): Promise<SearchResponse> {
+): Promise<Paper[]> {
   const payload: Record<string, unknown> = {
     newsearch: true,
     queryText: query,
@@ -36,32 +36,49 @@ export async function ieeeSearch(
     signal: AbortSignal.timeout(20_000),
   });
 
-  if (!res.ok) {
-    return { provider: "ieee", query, results: [], error: `IEEE ${res.status}` };
+  if (!res.ok) throw new Error(`IEEE ${res.status}`);
+
+  return parseIeeeResponse(await res.json(), opts.numResults ?? 5);
+}
+
+/** Map an IEEE rest/search response to clean Paper records. No rendering here. */
+export function parseIeeeResponse(data: any, limit = 5): Paper[] {
+  const records: any[] = data?.records ?? [];
+  const papers: Paper[] = [];
+
+  for (const record of records.slice(0, limit)) {
+    const title = clean(record.articleTitle ?? "");
+    if (!title) continue;
+
+    const authors: string[] = (record.authors ?? [])
+      .map((author: any) => clean(author?.preferredName ?? ""))
+      .filter(Boolean);
+    const doi = bareDoi(record.doi);
+    const articleNumber = clean(String(record.articleNumber ?? ""));
+    const year = record.publicationYear;
+    const venue = clean(record.publicationTitle ?? "") || undefined;
+    const abstract = clean(record.abstract ?? "") || undefined;
+
+    papers.push({
+      title,
+      url: articleNumber ? `https://ieeexplore.ieee.org/document/${articleNumber}` : "",
+      ...(doi ? { doi } : {}),
+      authors,
+      ...(venue ? { venue } : {}),
+      ...(Number.isFinite(year) ? { year: year as number } : {}),
+      ...(abstract ? { abstract } : {}),
+      providers: ["ieee"],
+    });
   }
 
-  const data = await res.json() as any;
-  const records = data.records ?? [];
-  const limit = opts.numResults ?? 5;
+  return papers;
+}
 
-  const results: SearchResult[] = records.slice(0, limit).map((r: any) => {
-    const authors = (r.authors ?? []).slice(0, 5).map((a: any) => a.preferredName).filter(Boolean);
-    const authorStr = authors.length > 0
-      ? ` — ${authors.join(", ")}${(r.authors?.length ?? 0) > 5 ? " et al." : ""}`
-      : "";
-    const articleNumber = r.articleNumber ?? "";
-    const meta: string[] = [];
-    if (r.publicationTitle) meta.push(`Publication: ${r.publicationTitle}`);
-    if (r.publicationYear) meta.push(`Year: ${r.publicationYear}`);
-    if (r.doi) meta.push(`DOI: ${r.doi}`);
+function bareDoi(doi?: string): string | undefined {
+  if (!doi) return undefined;
+  return doi.trim().replace(/^https?:\/\/(dx\.)?doi\.org\//, "").replace(/[.,;)\]]+$/, "") || undefined;
+}
 
-    return {
-      title: (r.articleTitle ?? "") + authorStr,
-      url: articleNumber ? `https://ieeexplore.ieee.org/document/${articleNumber}` : "",
-      snippet: [(r.abstract ?? "").slice(0, 500), meta.length > 0 ? meta.join("\n") : ""].filter(Boolean).join("\n\n"),
-      publishedAt: r.publicationYear ? String(r.publicationYear) : undefined,
-    };
-  });
-
-  return { provider: "ieee", query, results };
+function clean(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
 }

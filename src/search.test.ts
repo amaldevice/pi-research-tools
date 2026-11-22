@@ -9,6 +9,10 @@ const arxivXml = readFileSync(new URL("./providers/fixtures/arxiv-search.xml", i
 const crossrefJson = readFileSync(new URL("./providers/fixtures/crossref-search.json", import.meta.url), "utf8");
 const openalexJson = readFileSync(new URL("./providers/fixtures/openalex-search.json", import.meta.url), "utf8");
 const s2Json = readFileSync(new URL("./providers/fixtures/semantic-scholar-search.json", import.meta.url), "utf8");
+const garudaHtml = readFileSync(new URL("./providers/fixtures/garuda-search.html", import.meta.url), "utf8");
+const garudaChangedHtml = readFileSync(new URL("./providers/fixtures/garuda-search-changed.html", import.meta.url), "utf8");
+const garudaEmptyHtml = readFileSync(new URL("./providers/fixtures/garuda-search-empty.html", import.meta.url), "utf8");
+const ieeeJson = readFileSync(new URL("./providers/fixtures/ieee-search.json", import.meta.url), "utf8");
 
 const EMPTY_ARXIV_XML = '<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom"></feed>';
 
@@ -21,6 +25,8 @@ type FetchOverrides = {
   arxiv?: () => Promise<Response>;
   openalex?: () => Promise<Response>;
   semanticScholar?: () => Promise<Response>;
+  garuda?: () => Promise<Response>;
+  ieee?: () => Promise<Response>;
 };
 
 function stubProviders(overrides: FetchOverrides = {}) {
@@ -45,6 +51,16 @@ function stubProviders(overrides: FetchOverrides = {}) {
       return overrides.semanticScholar
         ? overrides.semanticScholar()
         : Promise.resolve(new Response(s2Json, { status: 200 }));
+    }
+    if (url.includes("garuda.kemdiktisaintek.go.id")) {
+      return overrides.garuda
+        ? overrides.garuda()
+        : Promise.resolve(new Response(garudaEmptyHtml, { status: 200 }));
+    }
+    if (url.includes("ieeexplore.ieee.org")) {
+      return overrides.ieee
+        ? overrides.ieee()
+        : Promise.resolve(jsonResponse({ records: [] }));
     }
     throw new Error(`Unexpected fetch: ${url}`);
   });
@@ -443,5 +459,192 @@ describe("academic_search tool", () => {
       (paper) => paper.doi === "10.48550/arXiv.2005.11401"
     )).toBe(true);
     expect(result.content[0].text).toContain("Error: [semantic-scholar] S2 offline");
+  });
+});
+
+// --- #17: GARUDA + IEEE fan-out ---------------------------------------------
+
+describe("academic_search tool with GARUDA and IEEE", () => {
+  it("returns no papers and no errors when GARUDA has no articles", async () => {
+    stubProviders();
+
+    const result = await academicSearchTool.execute("call-1", {
+      query: "rag",
+      numResults: 20,
+      provider: "garuda",
+    });
+
+    expect(Value.Check(AcademicSearchPayload, result.structuredContent)).toBe(true);
+    expect(result.structuredContent.results).toEqual([]);
+    expect(result.structuredContent.providers).toEqual([]);
+    expect(result.structuredContent.errors).toEqual([]);
+    expect(result.content[0].text).toBe("");
+    expect(result.isError).toBe(false);
+  });
+
+  it("maps GARUDA fields into clean Papers, keeping a no-DOI article and a bare DOI", async () => {
+    stubProviders({ garuda: () => Promise.resolve(new Response(garudaHtml, { status: 200 })) });
+
+    const result = await academicSearchTool.execute("call-1", {
+      query: "rag",
+      numResults: 20,
+      provider: "garuda",
+    });
+
+    expect(Value.Check(AcademicSearchPayload, result.structuredContent)).toBe(true);
+    const payload = result.structuredContent;
+    expect(payload.providers).toEqual(["garuda"]);
+    expect(payload.errors).toEqual([]);
+    expect(payload.results).toHaveLength(3);
+
+    const withDoi = payload.results[0];
+    expect(withDoi.title).toBe("Pengaruh Retrieval Augmented Generation pada Sistem Tanya Jawab");
+    expect(withDoi.authors).toEqual(["Ahmad Fauzi", "Dewi Lestari"]);
+    expect(withDoi.venue).toBe("Jurnal Ilmu Komputer, Vol. 12 No. 1 (2024)");
+    expect(withDoi.abstract).toBe(
+      "Penelitian ini mengusulkan pendekatan retrieval augmented generation untuk meningkatkan akurasi sistem tanya jawab."
+    );
+    expect(withDoi.doi).toBe("10.24843/garuda.2024.001");
+    expect(withDoi.url).toBe("https://garuda.kemdiktisaintek.go.id/documents/detail/245678");
+    expect(withDoi.pdfUrl).toBe("https://garuda.kemdiktisaintek.go.id/documents/detail/245678/download");
+    expect(withDoi.providers).toEqual(["garuda"]);
+
+    const noDoi = payload.results[1];
+    expect(noDoi.title).toBe("A Survey of Retrieval-Augmented Generation");
+    expect(noDoi.doi).toBeUndefined();
+    expect(noDoi.authors).toEqual(["Budi Santoso"]);
+    expect(noDoi.abstract).toBe(
+      "A survey of retrieval augmented generation techniques and their evaluation."
+    );
+    expect(noDoi.pdfUrl).toBeUndefined();
+
+    const missing = payload.results[2];
+    expect(missing.title).toBe("Catatan Singkat tanpa Abstrak");
+    expect(missing.authors).toEqual([]);
+    expect(missing.doi).toBeUndefined();
+    expect(missing.abstract).toBeUndefined();
+
+    expect(result.content[0].text).toContain("### 1. Pengaruh Retrieval Augmented Generation pada Sistem Tanya Jawab");
+    expect(result.content[0].text).not.toContain("### 1. Pengaruh Retrieval Augmented Generation pada Sistem Tanya Jawab — Ahmad Fauzi");
+  });
+
+  it("maps IEEE records into clean Papers with document URLs and bare DOIs", async () => {
+    stubProviders({ ieee: () => Promise.resolve(jsonResponse(JSON.parse(ieeeJson))) });
+
+    const result = await academicSearchTool.execute("call-1", {
+      query: "rag",
+      numResults: 20,
+      provider: "ieee",
+    });
+
+    expect(Value.Check(AcademicSearchPayload, result.structuredContent)).toBe(true);
+    const payload = result.structuredContent;
+    expect(payload.providers).toEqual(["ieee"]);
+    expect(payload.errors).toEqual([]);
+    expect(payload.results).toHaveLength(2);
+
+    const first = payload.results[0];
+    expect(first.title).toBe("Deep Learning for Indonesian Text Classification");
+    expect(first.authors).toEqual(["Budi Santoso", "Siti Rahmawati"]);
+    expect(first.venue).toBe("IEEE Access");
+    expect(first.year).toBe(2023);
+    expect(first.doi).toBe("10.1109/ACCESS.2023.1234567");
+    expect(first.abstract).toBe("We evaluate deep learning models for Indonesian text classification.");
+    expect(first.url).toBe("https://ieeexplore.ieee.org/document/10123456");
+    expect(first.providers).toEqual(["ieee"]);
+
+    const second = payload.results[1];
+    expect(second.doi).toBe("10.1109/TKDE.2024.2345678");
+    expect(second.url).toBe("https://ieeexplore.ieee.org/document/10234567");
+    expect(second.title).not.toContain(" — ");
+
+    expect(result.content[0].text).toContain("### 1. Deep Learning for Indonesian Text Classification");
+  });
+
+  it("keeps a no-DOI GARUDA article and merges it by normalized title with the IEEE record", async () => {
+    const fetchMock = stubProviders({
+      crossref: () => Promise.resolve(jsonResponse({ message: { items: [] } })),
+      openalex: () => Promise.resolve(jsonResponse({ results: [] })),
+      semanticScholar: () => Promise.resolve(jsonResponse({ data: [] })),
+      arxiv: () => Promise.resolve(new Response(EMPTY_ARXIV_XML, { status: 200 })),
+      garuda: () => Promise.resolve(new Response(garudaHtml, { status: 200 })),
+      ieee: () => Promise.resolve(jsonResponse(JSON.parse(ieeeJson))),
+    });
+
+    const result = await academicSearchTool.execute("call-1", { query: "rag", numResults: 20 });
+
+    expect(Value.Check(AcademicSearchPayload, result.structuredContent)).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+    const payload = result.structuredContent;
+    expect(payload.providers).toEqual(["garuda", "ieee"]);
+    expect(payload.errors).toEqual([]);
+    expect(payload.results).toHaveLength(4);
+
+    const merged = payload.results.find(
+      (paper) => paper.title === "A Survey of Retrieval-Augmented Generation"
+    )!;
+    expect(payload.results.filter((paper) => paper.title === merged.title)).toHaveLength(1);
+    expect(merged.doi).toBe("10.1109/TKDE.2024.2345678");
+    expect(merged.authors).toEqual(["Jane Doe"]);
+    expect(merged.abstract).toBe(
+      "A survey of retrieval augmented generation techniques and their evaluation."
+    );
+    expect(merged.providers).toEqual(["ieee", "garuda"]);
+
+    const garudaOnly = payload.results.find(
+      (paper) => paper.title === "Catatan Singkat tanpa Abstrak"
+    )!;
+    expect(garudaOnly.doi).toBeUndefined();
+    expect(garudaOnly.providers).toEqual(["garuda"]);
+    expect(result.content[0].text).toContain("### 4. Catatan Singkat tanpa Abstrak");
+  });
+
+  it("leaves the other providers' papers when GARUDA and IEEE fail", async () => {
+    stubProviders({
+      garuda: async () => {
+        throw new Error("GARUDA offline");
+      },
+      ieee: async () => {
+        throw new Error("IEEE offline");
+      },
+    });
+
+    const result = await academicSearchTool.execute("call-1", { query: "rag", numResults: 20 });
+
+    expect(Value.Check(AcademicSearchPayload, result.structuredContent)).toBe(true);
+    expect(result.structuredContent.errors).toEqual([
+      { provider: "garuda", message: "GARUDA offline" },
+      { provider: "ieee", message: "IEEE offline" },
+    ]);
+    expect(result.structuredContent.providers).toEqual([
+      "crossref", "openalex", "semantic-scholar", "arxiv",
+    ]);
+    expect(result.structuredContent.results.length).toBeGreaterThan(0);
+    expect(result.content[0].text).toContain("Error: [garuda] GARUDA offline");
+    expect(result.content[0].text).toContain("Error: [ieee] IEEE offline");
+    expect(result.content[0].text).toContain("### 1. ");
+  });
+
+  it("still extracts GARUDA fields when the listing markup changes attribute order", async () => {
+    stubProviders({ garuda: () => Promise.resolve(new Response(garudaChangedHtml, { status: 200 })) });
+
+    const result = await academicSearchTool.execute("call-1", {
+      query: "rag",
+      numResults: 20,
+      provider: "garuda",
+    });
+
+    expect(Value.Check(AcademicSearchPayload, result.structuredContent)).toBe(true);
+    expect(result.structuredContent.providers).toEqual(["garuda"]);
+    expect(result.structuredContent.results).toHaveLength(1);
+    const paper = result.structuredContent.results[0];
+    expect(paper.title).toBe("Implementasi RAG pada Perpustakaan Digital");
+    expect(paper.authors).toEqual(["Rangga Pratama"]);
+    expect(paper.venue).toBe("Jurnal Rekayasa");
+    expect(paper.abstract).toBe(
+      "Changed markup variant: implementasi retrieval augmented generation pada perpustakaan digital."
+    );
+    expect(paper.doi).toBe("10.24843/garuda.2025.002");
+    expect(paper.pdfUrl).toBe("https://garuda.kemdiktisaintek.go.id/documents/detail/245681/pdf");
   });
 });
