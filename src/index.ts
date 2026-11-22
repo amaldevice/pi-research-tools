@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { academicSearchTool } from "./tools/academic-search.js";
-import { garudaDetailTool } from "./tools/garuda-detail.js";
+import { paperDetailTool } from "./tools/paper-detail.js";
 import { downloadPaperTool } from "./tools/download-paper.js";
 import { citeTool } from "./tools/cite.js";
 import { alphaSearchTool } from "./tools/alpha-search.js";
@@ -8,7 +8,7 @@ import { hfSearchTool } from "./tools/hf-search.js";
 
 export default function (pi: ExtensionAPI) {
   pi.registerTool(academicSearchTool);
-  pi.registerTool(garudaDetailTool);
+  pi.registerTool(paperDetailTool);
   pi.registerTool(downloadPaperTool);
   pi.registerTool(citeTool);
   pi.registerTool(alphaSearchTool);
