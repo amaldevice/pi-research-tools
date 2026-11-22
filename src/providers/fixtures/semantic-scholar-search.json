@@ -1,0 +1,46 @@
+{
+  "total": 3,
+  "offset": 0,
+  "data": [
+    {
+      "paperId": "s2-rag-paper",
+      "title": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+      "abstract": "Short Semantic Scholar abstract for RAG.",
+      "year": 2020,
+      "venue": "NeurIPS",
+      "authors": [
+        { "name": "Patrick Lewis" },
+        { "name": "Ethan Perez" },
+        { "name": "Aleksandra Piktus" }
+      ],
+      "externalIds": {
+        "DOI": "10.48550/arXiv.2005.11401",
+        "ArXiv": "2005.11401v2"
+      },
+      "citationCount": 99999,
+      "tldr": { "text": "S2 TLDR summary for RAG." }
+    },
+    {
+      "paperId": "s2-no-doi-paper",
+      "title": "A Crossref Paper Without DOI",
+      "year": 2021,
+      "venue": "Journal of Tests",
+      "authors": [ { "name": "Jane Doe" } ],
+      "externalIds": { "ArXiv": "2103.00002v1" },
+      "url": "https://www.semanticscholar.org/paper/s2-no-doi-paper",
+      "citationCount": 88888,
+      "tldr": { "text": "S2 TLDR for no-DOI paper." }
+    },
+    {
+      "paperId": "s2-first-arxiv-only",
+      "title": "First arXiv Only Work",
+      "year": 2021,
+      "authors": [ { "name": "Researcher One" } ],
+      "externalIds": { "ArXiv": "2104.11111v3" },
+      "url": "https://www.semanticscholar.org/paper/s2-first-arxiv-only",
+      "openAccessPdf": { "url": "https://semanticscholar.org/pdf/first-arxiv-only" },
+      "citationCount": 77777,
+      "tldr": { "text": "S2 TLDR for First arXiv Only Work." }
+    }
+  ]
+}

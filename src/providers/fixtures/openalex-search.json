@@ -1,0 +1,73 @@
+{
+  "meta": {
+    "count": 3,
+    "db_response_time_ms": 42,
+    "per_page": 20,
+    "page": 1
+  },
+  "results": [
+    {
+      "id": "https://openalex.org/W200511401",
+      "doi": "https://doi.org/10.48550/arXiv.2005.11401",
+      "title": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+      "publication_year": 2020,
+      "publication_date": "2020-05-22",
+      "cited_by_count": 12841,
+      "authorships": [
+        { "author": { "display_name": "Patrick Lewis" } },
+        { "author": { "display_name": "Ethan Perez" } },
+        { "author": { "display_name": "Aleksandra Piktus" } }
+      ],
+      "abstract_inverted_index": {
+        "alone.": [7],
+        "OpenAlex": [0, 6],
+        "abstract;": [2],
+        "from": [5],
+        "citationCount": [3],
+        "reconstructed": [1],
+        "comes": [4]
+      },
+      "primary_location": { "source": { "display_name": "NeurIPS" } },
+      "open_access": { "is_oa": false, "oa_url": null },
+      "type": "article"
+    },
+    {
+      "id": "https://openalex.org/W1010003",
+      "doi": "https://doi.org/10.1000/cr.3",
+      "title": "Third Crossref Work",
+      "publication_year": 2019,
+      "publication_date": "2019-01-01",
+      "cited_by_count": 57,
+      "authorships": [
+        { "author": { "display_name": "Ada Lovelace" } }
+      ],
+      "abstract_inverted_index": {
+        "abstract.": [2],
+        "inverted": [1],
+        "OpenAlex": [0]
+      },
+      "primary_location": { "source": { "display_name": "Computing Journal" } },
+      "open_access": { "is_oa": true, "oa_url": "https://openalex.org/pdf/W1010003" },
+      "type": "article"
+    },
+    {
+      "id": "https://openalex.org/W300000001",
+      "title": "A Crossref Paper Without DOI",
+      "publication_year": 2021,
+      "publication_date": "2021-01-01",
+      "cited_by_count": 3,
+      "authorships": [
+        { "author": { "display_name": "Jane Doe" } }
+      ],
+      "abstract_inverted_index": {
+        "citation.": [3],
+        "adds": [1],
+        "OpenAlex": [0],
+        "a": [2]
+      },
+      "primary_location": { "source": { "display_name": "Journal of Tests" } },
+      "open_access": { "is_oa": false, "oa_url": null },
+      "type": "article"
+    }
+  ]
+}

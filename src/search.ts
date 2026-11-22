@@ -1,6 +1,8 @@
 import type { AcademicSearchPayload, Paper, ProviderError } from "./types.js";
 import { arxivSearch } from "./providers/arxiv.js";
 import { crossrefSearch } from "./providers/crossref.js";
+import { openalexSearch } from "./providers/openalex.js";
+import { semanticScholarSearch } from "./providers/semantic-scholar.js";
 
 /** Every name the tool's `provider` parameter accepts. Stable for downstream tickets. */
 export const ACADEMIC_PROVIDERS = [
@@ -8,8 +10,8 @@ export const ACADEMIC_PROVIDERS = [
 ] as const;
 export type AcademicProvider = (typeof ACADEMIC_PROVIDERS)[number];
 
-/** Providers wired into the fan-out so far; #16/#17 add the rest. */
-export const FANOUT_PROVIDERS = ["crossref", "arxiv"] as const;
+/** Providers wired into the fan-out so far; #17 adds GARUDA and IEEE. */
+export const FANOUT_PROVIDERS = ["crossref", "openalex", "semantic-scholar", "arxiv"] as const;
 
 export interface ProviderPapers {
   provider: string;
@@ -44,6 +46,8 @@ export async function runProvider(
   switch (name) {
     case "arxiv": return arxivSearch(query, { numResults });
     case "crossref": return crossrefSearch(query, { numResults });
+    case "openalex": return openalexSearch(query, { numResults });
+    case "semantic-scholar": return semanticScholarSearch(query, { numResults });
     default: throw new Error(`${name} is not wired into the fan-out yet`);
   }
 }
@@ -60,15 +64,19 @@ export function mergePapers(groups: ProviderPapers[], opts: MergePapersOptions =
 
   for (const group of ordered) {
     for (const paper of group.papers) {
-      const keys = paperKeys(paper);
+      // Citation counts are OpenAlex-only: never let another provider introduce one.
+      const incoming: Paper = group.provider === "openalex"
+        ? paper
+        : withoutCitationCount(paper);
+      const keys = paperKeys(incoming);
       const existing = keys.map((key) => keyIndex.get(key)).find((i): i is number => i !== undefined);
 
       if (existing === undefined) {
         const index = merged.length;
-        merged.push({ ...paper, providers: uniqueProviders([group.provider, ...paper.providers]) });
+        merged.push({ ...incoming, providers: uniqueProviders([group.provider, ...incoming.providers]) });
         for (const key of keys) keyIndex.set(key, index);
       } else {
-        merged[existing] = fillFrom(merged[existing], paper, group.provider);
+        merged[existing] = fillFrom(merged[existing], incoming, group.provider);
         for (const key of keys) {
           if (!keyIndex.has(key)) keyIndex.set(key, existing);
         }
@@ -129,16 +137,26 @@ function fillFrom(target: Paper, other: Paper, provider: string): Paper {
   if (!out.url && other.url) out.url = other.url;
   if (out.authors.length === 0 && other.authors.length > 0) out.authors = [...other.authors];
   out.doi = fill(out.doi, other.doi);
-  out.arxivId = fill(out.arxivId, other.arxivId);
+  // arXiv is authoritative for arxivId, ahead of Semantic Scholar regardless of
+  // the general provider priority (S2 ranks above arXiv for all other fields).
+  out.arxivId = provider === "arxiv" && other.arxivId
+    ? other.arxivId
+    : fill(out.arxivId, other.arxivId);
   out.venue = fill(out.venue, other.venue);
   out.year = fill(out.year, other.year);
   out.pdfUrl = fill(out.pdfUrl, other.pdfUrl);
-  out.citationCount = fill(out.citationCount, other.citationCount);
+  if (provider === "openalex") out.citationCount = fill(out.citationCount, other.citationCount);
   out.score = fill(out.score, other.score);
   if (other.abstract && (!out.abstract || other.abstract.length > out.abstract.length)) {
     out.abstract = other.abstract;
   }
   out.providers = uniqueProviders([...out.providers, provider, ...other.providers]);
+  return out;
+}
+
+function withoutCitationCount(paper: Paper): Paper {
+  const out: Paper = { ...paper };
+  delete out.citationCount;
   return out;
 }
 
