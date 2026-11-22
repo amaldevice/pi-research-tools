@@ -1,6 +1,8 @@
 import { Type } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
-import { academicSearch, runProvider, ACADEMIC_PROVIDERS, type AcademicProvider } from "../search.js";
+import { academicSearch, ACADEMIC_PROVIDERS, type AcademicProvider } from "../search.js";
+import { renderPapers } from "../render.js";
+import { AcademicSearchPayload } from "../types.js";
 
 export const academicSearchTool = {
   name: "academic_search",
@@ -10,6 +12,7 @@ export const academicSearchTool = {
     "OpenAlex (250M+ works), GARUDA (Indonesian journals), and IEEE Xplore, then merges and dedups results. " +
     "Or pick a single provider.",
   promptSnippet: "Search academic papers (arXiv, Semantic Scholar, OpenAlex, GARUDA, IEEE) with multi-source merge",
+  outputSchema: AcademicSearchPayload,
   parameters: Type.Object({
     query: Type.String({ description: "Search query" }),
     numResults: Type.Optional(Type.Number({ description: "Results to return (default 5)" })),
@@ -20,30 +23,12 @@ export const academicSearchTool = {
     ),
   }),
   async execute(_toolCallId: string, params: { query: string; numResults?: number; provider?: "auto" | AcademicProvider }) {
-    const num = params.numResults ?? 5;
-    const result =
-      params.provider && params.provider !== "auto"
-        ? await runProvider(params.provider, params.query, num).catch(
-            (e): { provider: string; query: string; results: never[]; error: string } => ({
-              provider: params.provider!,
-              query: params.query,
-              results: [],
-              error: String(e?.message ?? e),
-            })
-          )
-        : await academicSearch(params.query, num);
-
-    const lines: string[] = [];
-    if (result.answer) lines.push(`**Answer:** ${result.answer}\n`);
-    lines.push(`Source: ${result.provider} | Query: "${result.query}"\n`);
-    if (result.error && result.results.length === 0) lines.push(`Error: ${result.error}`);
-    else if (result.error) lines.push(`Note: ${result.error}\n`);
-    result.results.forEach((r, i) => {
-      lines.push(`### ${i + 1}. ${r.title}`);
-      lines.push(`URL: ${r.url}`);
-      if (r.publishedAt) lines.push(`Published: ${r.publishedAt}`);
-      lines.push(`${r.snippet}\n`);
-    });
-    return { content: [{ type: "text" as const, text: lines.join("\n") }], details: {} };
+    const payload = await academicSearch(params.query, params.numResults ?? 5, params.provider);
+    return {
+      content: [{ type: "text" as const, text: renderPapers(payload.results, payload.errors) }],
+      structuredContent: payload,
+      isError: false,
+      details: {},
+    };
   },
 };
