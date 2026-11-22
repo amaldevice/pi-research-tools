@@ -1,4 +1,5 @@
 import type { Paper } from "../types.js";
+import { PROVIDER_TIMEOUT_MS } from "./timeouts.js";
 
 // OpenAlex API — free, keyless (api_key when OPENALEX_API_KEY is set)
 // Docs: https://docs.openalex.org/
@@ -18,7 +19,7 @@ export async function openalexSearch(
 
   const res = await fetch(url.toString(), {
     headers: { Accept: "application/json" },
-    signal: AbortSignal.timeout(6000),
+    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS.openalex),
   });
   if (!res.ok) throw new Error(`OpenAlex ${res.status}`);
 

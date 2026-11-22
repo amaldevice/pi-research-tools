@@ -5,6 +5,7 @@ import { openalexSearch } from "./providers/openalex.js";
 import { semanticScholarSearch } from "./providers/semantic-scholar.js";
 import { garudaSearch } from "./providers/garuda.js";
 import { ieeeSearch } from "./providers/ieee.js";
+import { PROVIDER_TIMEOUT_MS } from "./providers/timeouts.js";
 
 /** Every name the tool's `provider` parameter accepts. Stable for downstream tickets. */
 export const ACADEMIC_PROVIDERS = [
@@ -16,6 +17,28 @@ export type AcademicProvider = (typeof ACADEMIC_PROVIDERS)[number];
 export const FANOUT_PROVIDERS = [
   "crossref", "openalex", "semantic-scholar", "arxiv", "garuda", "ieee",
 ] as const;
+
+/** Providers attempted for a call; 'auto' means the whole fan-out. */
+export function attemptedProviders(provider?: AcademicProvider | "auto"): AcademicProvider[] {
+  return provider && provider !== "auto" ? [provider] : [...FANOUT_PROVIDERS];
+}
+
+/**
+ * `isError` is reserved for results that would mislead: no provider answered, or
+ * fewer than half answered with fewer than three papers between them. A total
+ * failure is reported separately so it can throw instead of returning a payload.
+ */
+export function gradeFanout(
+  payload: AcademicSearchPayload,
+  attempted: number
+): { isError: boolean; totalFailure: boolean } {
+  const failed = new Set(payload.errors.map((error) => error.provider)).size;
+  const succeeded = attempted - failed;
+  return {
+    isError: succeeded === 0 || (succeeded < attempted / 2 && payload.results.length < 3),
+    totalFailure: succeeded === 0,
+  };
+}
 
 export interface ProviderPapers {
   provider: string;
@@ -42,7 +65,7 @@ function rank(provider: string): number {
   return PROVIDER_PRIORITY[provider] ?? 99;
 }
 
-export async function runProvider(
+function callProvider(
   name: AcademicProvider,
   query: string,
   numResults?: number
@@ -55,6 +78,42 @@ export async function runProvider(
     case "garuda": return garudaSearch(query, { numResults });
     case "ieee": return ieeeSearch(query, { numResults });
     default: throw new Error(`${name} is not wired into the fan-out yet`);
+  }
+}
+
+/**
+ * Bound a provider to its tiered budget. The race makes a stalled provider surface
+ * as a timeout error even when fetch ignores the AbortSignal it was given.
+ */
+async function withBudget<T>(name: AcademicProvider, run: () => Promise<T>): Promise<T> {
+  const ms = PROVIDER_TIMEOUT_MS[name];
+  let timer: ReturnType<typeof setTimeout>;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`timeout after ${ms}ms`)), ms);
+  });
+  try {
+    return await Promise.race([run(), deadline]);
+  } finally {
+    clearTimeout(timer!);
+  }
+}
+
+/** Only providers with a polite-pool contract get a second attempt. */
+const RETRYABLE_PROVIDERS: ReadonlySet<string> = new Set(["crossref", "openalex"]);
+const RETRY_BACKOFF_MS = 1000;
+
+export async function runProvider(
+  name: AcademicProvider,
+  query: string,
+  numResults?: number
+): Promise<Paper[]> {
+  const attempt = () => withBudget(name, () => callProvider(name, query, numResults));
+  try {
+    return await attempt();
+  } catch (error) {
+    if (!RETRYABLE_PROVIDERS.has(name)) throw error;
+    await new Promise<void>((resolve) => setTimeout(resolve, RETRY_BACKOFF_MS));
+    return attempt();
   }
 }
 
@@ -110,9 +169,9 @@ export async function academicSearch(
   numResults = 5,
   provider?: AcademicProvider
 ): Promise<AcademicSearchPayload> {
-  const names: string[] = provider && provider !== "auto" ? [provider] : [...FANOUT_PROVIDERS];
+  const names = attemptedProviders(provider);
   const settled = await Promise.allSettled(
-    names.map((name) => runProvider(name as AcademicProvider, query, numResults))
+    names.map((name) => runProvider(name, query, numResults))
   );
 
   const groups: ProviderPapers[] = [];
@@ -129,12 +188,20 @@ export async function academicSearch(
     }
   });
 
-  return {
+  const payload: AcademicSearchPayload = {
     query,
     providers,
     results: mergePapers(groups, { limit: numResults }),
     errors,
   };
+  if (gradeFanout(payload, names.length).totalFailure) {
+    throw new Error(
+      `academic_search: all ${names.length} providers failed (${errors
+        .map((error) => `${error.provider}: ${error.message}`)
+        .join("; ")})`
+    );
+  }
+  return payload;
 }
 
 function fillFrom(target: Paper, other: Paper, provider: string): Paper {

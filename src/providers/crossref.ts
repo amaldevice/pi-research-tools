@@ -1,4 +1,5 @@
 import type { Paper } from "../types.js";
+import { PROVIDER_TIMEOUT_MS } from "./timeouts.js";
 
 // Crossref REST API — free, keyless (polite pool when CROSSREF_MAILTO is set)
 // Docs: https://developer.crossref.org/docs/crossref-works
@@ -18,7 +19,7 @@ export async function crossrefSearch(
 
   const res = await fetch(url.toString(), {
     headers: { Accept: "application/json" },
-    signal: AbortSignal.timeout(6000),
+    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS.crossref),
   });
   if (!res.ok) throw new Error(`Crossref ${res.status}`);
 

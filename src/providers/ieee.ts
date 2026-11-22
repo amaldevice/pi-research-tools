@@ -1,4 +1,5 @@
 import type { Paper } from "../types.js";
+import { PROVIDER_TIMEOUT_MS } from "./timeouts.js";
 
 // IEEE Xplore — internal REST API, keyless
 // Source: ported from mcp-tools/server.py
@@ -33,7 +34,7 @@ export async function ieeeSearch(
       "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
     },
     body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS.ieee),
   });
 
   if (!res.ok) throw new Error(`IEEE ${res.status}`);

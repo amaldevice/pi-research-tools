@@ -1,6 +1,12 @@
 import { Type } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
-import { academicSearch, ACADEMIC_PROVIDERS, type AcademicProvider } from "../search.js";
+import {
+  academicSearch,
+  ACADEMIC_PROVIDERS,
+  attemptedProviders,
+  gradeFanout,
+  type AcademicProvider,
+} from "../search.js";
 import { renderPapers } from "../render.js";
 import { AcademicSearchPayload } from "../types.js";
 
@@ -24,10 +30,14 @@ export const academicSearchTool = {
   }),
   async execute(_toolCallId: string, params: { query: string; numResults?: number; provider?: "auto" | AcademicProvider }) {
     const payload = await academicSearch(params.query, params.numResults ?? 5, params.provider);
+    const { isError } = gradeFanout(payload, attemptedProviders(params.provider).length);
+    const warning = !isError && payload.errors.length > 0
+      ? `Warning: ${payload.errors.length} provider(s) failed; results may be incomplete.\n`
+      : "";
     return {
-      content: [{ type: "text" as const, text: renderPapers(payload.results, payload.errors) }],
+      content: [{ type: "text" as const, text: warning + renderPapers(payload.results, payload.errors) }],
       structuredContent: payload,
-      isError: false,
+      isError,
       details: {},
     };
   },

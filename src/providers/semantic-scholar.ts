@@ -1,4 +1,5 @@
 import type { Paper } from "../types.js";
+import { PROVIDER_TIMEOUT_MS } from "./timeouts.js";
 
 // Semantic Scholar Graph API — free, keyless (rate-limited)
 // Docs: https://api.semanticscholar.org/api-docs/graph
@@ -16,7 +17,7 @@ export async function semanticScholarSearch(
 
   const res = await fetch(url.toString(), {
     headers: { Accept: "application/json" },
-    signal: AbortSignal.timeout(6000),
+    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS["semantic-scholar"]),
   });
   if (!res.ok) {
     if (res.status === 429) throw new Error("Semantic Scholar rate limit (429)");

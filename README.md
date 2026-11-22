@@ -53,3 +53,15 @@ pi -e /path/to/pi-research-tools
 ```bash
 npm test
 ```
+
+The offline suite stubs every `fetch`; it never touches the network.
+
+## Smoke check
+
+```bash
+npm run smoke
+```
+
+Calls each of the six `academic_search` providers once with a fixed query and exits non-zero if
+any of them fails. This is a manual live check, so it is deliberately not part of `npm test`: the
+arXiv throttle and OpenAlex's daily budget make repeated automated runs a violation, not a test.

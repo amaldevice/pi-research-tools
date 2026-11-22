@@ -1,14 +1,36 @@
 import type { Paper } from "../types.js";
+import { PROVIDER_TIMEOUT_MS } from "./timeouts.js";
 
 // arXiv API — free, keyless, XML Atom feed
 // Docs: https://info.arxiv.org/help/api/user-manual.html
-// Throttling is intentionally absent here; it arrives with #18.
+// Terms of Use allow one request every three seconds on a single connection.
 const ARXIV_API = "http://export.arxiv.org/api/query";
+const MIN_INTERVAL_MS = 3000;
+
+/** Reserved time of the most recent request, including queued ones. */
+let lastRequestAt: number | undefined;
+
+/** Test-only: forget the throttle's state so offline tests stay fast. */
+export function resetArxivThrottle(): void {
+  lastRequestAt = undefined;
+}
+
+/**
+ * Reserve the next slot synchronously, then wait for it. Concurrent callers queue
+ * behind one another instead of all observing the same stale timestamp.
+ */
+async function waitForSlot(): Promise<void> {
+  const now = Date.now();
+  const wait = lastRequestAt === undefined ? 0 : Math.max(0, lastRequestAt + MIN_INTERVAL_MS - now);
+  lastRequestAt = now + wait;
+  if (wait > 0) await new Promise<void>((resolve) => setTimeout(resolve, wait));
+}
 
 export async function arxivSearch(
   query: string,
   opts: { numResults?: number }
 ): Promise<Paper[]> {
+  await waitForSlot();
   const url = new URL(ARXIV_API);
   url.searchParams.set("search_query", `all:${query}`);
   url.searchParams.set("start", "0");
@@ -17,7 +39,7 @@ export async function arxivSearch(
 
   const res = await fetch(url.toString(), {
     headers: { Accept: "application/atom+xml" },
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS.arxiv),
   });
   if (!res.ok) throw new Error(`arXiv ${res.status}`);
 

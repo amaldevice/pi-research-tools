@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Value } from "typebox/value";
+import { resetArxivThrottle } from "./providers/arxiv.js";
 import { academicSearchTool } from "./tools/academic-search.js";
 import { AcademicSearchPayload } from "./types.js";
 import registerExtension from "./index.js";
@@ -67,6 +68,11 @@ function stubProviders(overrides: FetchOverrides = {}) {
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
+
+beforeEach(() => {
+  // The arXiv throttle spans calls; reset it so offline tests never wait three seconds.
+  resetArxivThrottle();
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();

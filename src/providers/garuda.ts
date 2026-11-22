@@ -1,4 +1,5 @@
 import type { Paper } from "../types.js";
+import { PROVIDER_TIMEOUT_MS } from "./timeouts.js";
 
 // GARUDA (Garba Rujukan Digital) — Indonesian academic database
 // Keyless HTML scraping. Source: ported from mcp-tools/server.py
@@ -19,7 +20,7 @@ export async function garudaSearch(
       "User-Agent": "Mozilla/5.0 mimo-web-search/0.7",
       Accept: "text/html,application/xhtml+xml",
     },
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS.garuda),
   });
 
   if (!res.ok) throw new Error(`GARUDA ${res.status}`);
