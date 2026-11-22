@@ -25,9 +25,13 @@ The main context sees only `research_tools`; call it to list the hidden tools cu
 | Tool | Description |
 |---|---|
 | `research_tools` | Pointer listing the hidden tools. Parameters: `{}`. No output schema. |
-| `academic_search` | arXiv, Semantic Scholar, OpenAlex, GARUDA, IEEE. `provider: "auto"` fans out, merges, and dedups. |
-| `garuda_detail` | Full GARUDA article page (abstract, authors, PDF, citation) by id or URL. |
+| `academic_search` | arXiv, Semantic Scholar, OpenAlex, Crossref, GARUDA, IEEE. `provider: "auto"` fans out, merges by DOI → arXiv id → title, and reports partial failures. |
+| `paper_detail` | Resolve a DOI, arXiv id, GARUDA id/URL, or paper URL to a full merged record. |
 | `download_paper` | arXiv PDF → `~/Downloads/arxiv/`. |
+| `cite` | Format a DOI in APA, IEEE, Vancouver, Chicago, Harvard, BibTeX, RIS, or CSL-JSON. |
+| `snowball` | Walk a seed DOI to Crossref references and OpenAlex citations. |
+| `alpha_search` | Search alphaXiv directly, outside the fan-out. |
+| `hf_search` | Find HuggingFace models, datasets, and spaces. |
 
 ## Keys
 
