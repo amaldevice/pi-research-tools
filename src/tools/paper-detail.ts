@@ -1,0 +1,237 @@
+import { Type } from "typebox";
+import { detectIdentifier, normalizeDoi, type Identifier } from "../identifiers.js";
+import { mergePapers, type ProviderPapers } from "../search.js";
+import { Paper, ProviderError } from "../types.js";
+import { parseCrossrefResponse } from "../providers/crossref.js";
+import { parseOpenAlexResponse } from "../providers/openalex.js";
+import { parseSemanticScholarResponse } from "../providers/semantic-scholar.js";
+import { parseArxivXml } from "../providers/arxiv.js";
+import { fetchGarudaDetail, garudaDetailUrl, type GarudaDetail } from "../providers/garuda-detail.js";
+import { renderPapers } from "../render.js";
+
+const S2_FIELDS = "title,abstract,url,year,venue,authors,externalIds,openAccessPdf";
+const JSON_HEADERS = { Accept: "application/json" };
+const TIMEOUT = 6000;
+
+type Lookup = { provider: string; load: () => Promise<Paper[]> };
+
+async function json(url: string, headers: Record<string, string> = JSON_HEADERS): Promise<unknown> {
+  const res = await fetch(url, { headers, signal: AbortSignal.timeout(TIMEOUT) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+/** Crossref single-work responses wrap the record in `message`, not `message.items`. */
+async function crossrefByDoi(doi: string): Promise<Paper[]> {
+  const data = await json(`https://api.crossref.org/works/${encodeURIComponent(doi)}`);
+  return parseCrossrefResponse({ message: { items: [(data as any)?.message] } });
+}
+
+/** OpenAlex single-entity responses are a bare work, not `results[]`. */
+async function openalexByDoi(doi: string): Promise<Paper[]> {
+  const data = await json(`https://api.openalex.org/works/https://doi.org/${doi}`);
+  return parseOpenAlexResponse({ results: [data] });
+}
+
+/** S2 single-entity responses are a bare paper, not `data[]`. */
+async function semanticScholarBy(kind: "DOI" | "ARXIV", value: string): Promise<Paper[]> {
+  const data = await json(
+    `https://api.semanticscholar.org/graph/v1/paper/${kind}:${encodeURIComponent(value)}?fields=${S2_FIELDS}`
+  );
+  return parseSemanticScholarResponse({ data: [data] });
+}
+
+async function arxivById(id: string): Promise<Paper[]> {
+  const res = await fetch(`http://export.arxiv.org/api/query?id_list=${encodeURIComponent(id)}`, {
+    headers: { Accept: "application/atom+xml" },
+    signal: AbortSignal.timeout(TIMEOUT),
+  });
+  if (!res.ok) throw new Error(`arXiv ${res.status}`);
+  return parseArxivXml(await res.text());
+}
+
+/** Map the GARUDA detail shape into the normalized Paper record. No rendering here. */
+export function garudaDetailToPaper(detail: GarudaDetail): Paper {
+  const year = detail.publishDate.match(/\b(?:19|20)\d{2}\b/)?.[0];
+  return {
+    title: detail.title,
+    url: detail.detailUrl || garudaDetailUrl(detail.garudaId),
+    ...(detail.doi ? { doi: detail.doi } : {}),
+    authors: detail.authors,
+    ...(detail.journal ? { venue: detail.journal } : {}),
+    ...(year ? { year: Number(year) } : {}),
+    ...(detail.abstract ? { abstract: detail.abstract } : {}),
+    ...((detail.fullPdf || detail.downloadOriginal)
+      ? { pdfUrl: detail.fullPdf || detail.downloadOriginal }
+      : {}),
+    providers: ["garuda"],
+  };
+}
+
+/** Follow a generic URL to a DOI/arXiv/GARUDA identifier via redirects or page metadata. */
+async function resolveUrl(url: string): Promise<Identifier> {
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      headers: { Accept: "text/html,application/xhtml+xml" },
+      redirect: "follow",
+      signal: AbortSignal.timeout(TIMEOUT),
+    });
+  } catch (error) {
+    return { type: "unknown", message: `Could not fetch ${url}: ${messageOf(error)}` };
+  }
+
+  const redirected = detectIdentifier(res.url || url);
+  if (redirected.type !== "url" && redirected.type !== "unknown") return redirected;
+
+  if (res.ok) {
+    const html = await res.text();
+    const doiTag = html.match(/<meta[^>]+name=["']citation_doi["'][^>]+content=["']([^"']+)["']/i)
+      ?? html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']citation_doi["']/i);
+    if (doiTag) {
+      const doi = normalizeDoi(doiTag[1]);
+      if (doi) return { type: "doi", value: doi };
+    }
+    const canonical = html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i);
+    if (canonical) {
+      const fromCanonical = detectIdentifier(canonical[1]);
+      if (fromCanonical.type !== "url" && fromCanonical.type !== "unknown") return fromCanonical;
+    }
+  }
+
+  return { type: "unknown", message: `Could not resolve ${url} to a DOI, arXiv id, or GARUDA id.` };
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function fail(message: string) {
+  return {
+    content: [{ type: "text" as const, text: message }],
+    isError: true as const,
+    details: {},
+  };
+}
+
+/**
+ * Resolve one identifier to a single, fully merged Paper. Field precedence lives in
+ * `mergePapers`: Crossref for bibliographic fields, arXiv then S2 for arxivId,
+ * OpenAlex then S2 for pdfUrl, longest abstract, OpenAlex-only citationCount.
+ */
+export async function resolvePaperDetail(id: string): Promise<{ paper: Paper; errors: ProviderError[] }> {
+  let identifier = detectIdentifier(id);
+  if (identifier.type === "unknown") throw new Error(identifier.message);
+  if (identifier.type === "url") {
+    identifier = await resolveUrl(identifier.value);
+    if (identifier.type === "unknown") throw new Error(identifier.message);
+  }
+
+  const groups: ProviderPapers[] = [];
+  const errors: ProviderError[] = [];
+  const collect = async (lookups: Lookup[]) => {
+    const settled = await Promise.allSettled(lookups.map((lookup) => lookup.load()));
+    settled.forEach((outcome, i) => {
+      const { provider } = lookups[i];
+      if (outcome.status === "rejected") {
+        errors.push({ provider, message: messageOf(outcome.reason) });
+      } else if (outcome.value.length > 0) {
+        groups.push({ provider, papers: outcome.value });
+      }
+    });
+  };
+
+  if (identifier.type === "garuda") {
+    const detailUrl = identifier.value;
+    let detail: GarudaDetail;
+    try {
+      detail = await fetchGarudaDetail(detailUrl);
+    } catch (error) {
+      throw new Error(`GARUDA lookup failed: ${messageOf(error)}`);
+    }
+    if (detail.error || !detail.title) {
+      throw new Error(`Could not resolve GARUDA article ${identifier.value}${detail.error ? `: ${detail.error}` : ""}`);
+    }
+    groups.push({ provider: "garuda", papers: [garudaDetailToPaper(detail)] });
+    // A GARUDA article without a DOI is never resolved to one by title search.
+    if (detail.doi) {
+      await collect([
+        { provider: "crossref", load: () => crossrefByDoi(detail.doi) },
+        { provider: "openalex", load: () => openalexByDoi(detail.doi) },
+        { provider: "semantic-scholar", load: () => semanticScholarBy("DOI", detail.doi) },
+      ]);
+    }
+  } else if (identifier.type === "arxiv") {
+    await collect([
+      { provider: "arxiv", load: () => arxivById(identifier.value) },
+      { provider: "crossref", load: () => crossrefSearchById(identifier.value) },
+      { provider: "openalex", load: () => openalexSearchById(identifier.value) },
+      { provider: "semantic-scholar", load: () => semanticScholarBy("ARXIV", identifier.value) },
+    ]);
+  } else {
+    const doi = identifier.value;
+    await collect([
+      { provider: "crossref", load: () => crossrefByDoi(doi) },
+      { provider: "openalex", load: () => openalexByDoi(doi) },
+      { provider: "semantic-scholar", load: () => semanticScholarBy("DOI", doi) },
+    ]);
+  }
+
+  const papers = mergePapers(groups, { truncateAbstract: false });
+  if (papers.length === 0) {
+    throw new Error(`No paper found for ${id}`);
+  }
+  // A provider queried by an id may return a different record; never pick that one.
+  const paper = identifier.type === "arxiv"
+    ? papers.find((candidate) => candidate.arxivId === identifier.value) ?? papers[0]
+    : identifier.type === "doi"
+      ? papers.find((candidate) => candidate.doi === identifier.value) ?? papers[0]
+      : papers[0];
+  return { paper, errors };
+}
+
+// Search-shaped lookups reuse the existing parsers; mapping stays out of rendering.
+async function crossrefSearchById(id: string): Promise<Paper[]> {
+  const data = await json(
+    `https://api.crossref.org/works?query.bibliographic=${encodeURIComponent(id)}&rows=1`
+  );
+  return parseCrossrefResponse(data, 1);
+}
+
+async function openalexSearchById(id: string): Promise<Paper[]> {
+  const data = await json(
+    `https://api.openalex.org/works?search=${encodeURIComponent(id)}&per_page=1`
+  );
+  return parseOpenAlexResponse(data, 1);
+}
+
+export const paperDetailTool = {
+  name: "paper_detail",
+  label: "Paper Detail",
+  description:
+    "Resolve one identifier — a DOI, arXiv id, GARUDA id/URL, or a paper URL — to a complete record. " +
+    "Fans out across Crossref, OpenAlex, Semantic Scholar (and arXiv for arXiv ids), merges fields by " +
+    "source quality, and returns the full untruncated abstract.",
+  promptSnippet: "Resolve a DOI, arXiv id, GARUDA id/URL, or paper URL to a full paper record",
+  parameters: Type.Object({
+    id: Type.String({ description: "DOI, arXiv id, GARUDA id/URL, or a URL to resolve." }),
+  }),
+  outputSchema: Type.Object({
+    paper: Paper,
+    errors: Type.Array(ProviderError),
+  }),
+  async execute(_toolCallId: string, params: { id: string }) {
+    let payload: { paper: Paper; errors: ProviderError[] };
+    try {
+      payload = await resolvePaperDetail(params.id);
+    } catch (error) {
+      return fail(`Error: ${messageOf(error)}`);
+    }
+    return {
+      content: [{ type: "text" as const, text: renderPapers([payload.paper], payload.errors) }],
+      structuredContent: payload,
+      isError: false,
+      details: {},
+    };
+  },
+};

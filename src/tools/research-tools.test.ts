@@ -1,0 +1,206 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import registerExtension from "../index.js";
+import {
+  hiddenToolNames,
+  isHidden,
+  readWebAccessToolNames,
+  researchToolsPointer,
+} from "./research-tools.js";
+
+const tempDir = mkdtempSync(join(tmpdir(), "pi-research-tools-"));
+
+function writeConfig(name: string, contents: string): string {
+  const path = join(tempDir, name);
+  writeFileSync(path, contents);
+  return path;
+}
+
+afterAll(() => {
+  rmSync(tempDir, { recursive: true, force: true });
+});
+
+describe("isHidden", () => {
+  it("matches only names in the hidden set", () => {
+    const hidden = new Set(["academic_search", "web_search"]);
+
+    expect(isHidden("academic_search", hidden)).toBe(true);
+    expect(isHidden("web_search", hidden)).toBe(true);
+    expect(isHidden("cite", hidden)).toBe(false);
+    expect(isHidden("unrelated_tool", hidden)).toBe(false);
+  });
+});
+
+describe("readWebAccessToolNames", () => {
+  it("respects renamed toolNames from the pi-web-access config", () => {
+    const path = writeConfig(
+      "renamed.json",
+      JSON.stringify({
+        web_enable: "web_enable",
+        toolNames: {
+          webSearch: "search_the_web",
+          sourceCheck: "verify_source",
+          fetchContent: "read_url",
+          getSearchContent: "read_results",
+        },
+      })
+    );
+
+    expect(readWebAccessToolNames(path)).toEqual({
+      webSearch: "search_the_web",
+      sourceCheck: "verify_source",
+      fetchContent: "read_url",
+      getSearchContent: "read_results",
+    });
+  });
+
+  it("falls back to the default names when the config is missing", () => {
+    expect(readWebAccessToolNames(join(tempDir, "missing.json"))).toEqual({
+      webSearch: "web_search",
+      sourceCheck: "source_check",
+      fetchContent: "fetch_content",
+      getSearchContent: "get_search_content",
+    });
+  });
+
+  it("falls back to the default names when the config is malformed", () => {
+    const path = writeConfig("malformed.json", "{ not json");
+
+    expect(readWebAccessToolNames(path)).toEqual({
+      webSearch: "web_search",
+      sourceCheck: "source_check",
+      fetchContent: "fetch_content",
+      getSearchContent: "get_search_content",
+    });
+  });
+
+  it("falls back to the default names when the config is not an object", () => {
+    const path = writeConfig("array.json", "[]");
+
+    expect(readWebAccessToolNames(path)).toEqual({
+      webSearch: "web_search",
+      sourceCheck: "source_check",
+      fetchContent: "fetch_content",
+      getSearchContent: "get_search_content",
+    });
+  });
+});
+
+describe("hiddenToolNames", () => {
+  it("combines the seven package tools with the resolved pi-web-access names", () => {
+    const hidden = hiddenToolNames({
+      webSearch: "search_the_web",
+      sourceCheck: "verify_source",
+      fetchContent: "read_url",
+      getSearchContent: "read_results",
+    });
+
+    expect([...hidden].sort()).toEqual(
+      [
+        "academic_search",
+        "paper_detail",
+        "download_paper",
+        "cite",
+        "snowball",
+        "alpha_search",
+        "hf_search",
+        "search_the_web",
+        "verify_source",
+        "read_url",
+        "read_results",
+      ].sort()
+    );
+  });
+});
+
+describe("research_tools pointer loadout hook", () => {
+  const configPath = writeConfig(
+    "hook-config.json",
+    JSON.stringify({
+      toolNames: {
+        webSearch: "search_the_web",
+        sourceCheck: "verify_source",
+        fetchContent: "read_url",
+        getSearchContent: "read_results",
+      },
+    })
+  );
+
+  const declared = [
+    { name: "academic_search" },
+    { name: "paper_detail" },
+    { name: "search_the_web" },
+    { name: "read_results" },
+    { name: "unrelated_tool" },
+  ];
+
+  it("hides declared package tools and renamed pi-web-access tools", () => {
+    const result = researchToolsPointer.prepareLoadout({ declared }, configPath);
+
+    expect(result?.hiddenDeclarations.sort()).toEqual(
+      ["academic_search", "paper_detail", "search_the_web", "read_results"].sort()
+    );
+  });
+
+  it("returns undefined when no declared tool is hidden", () => {
+    expect(
+      researchToolsPointer.prepareLoadout({ declared: [{ name: "read" }, { name: "bash" }] }, configPath)
+    ).toBeUndefined();
+  });
+});
+
+describe("research_tools pointer", () => {
+  it("has no outputSchema and is active by default", () => {
+    expect(researchToolsPointer.name).toBe("research_tools");
+    expect(researchToolsPointer).not.toHaveProperty("outputSchema");
+    expect(researchToolsPointer.defaultActive).toBe(true);
+  });
+
+  it("lists only hidden tools that are actually registered", async () => {
+    const ctx = {
+      tools: [
+        { name: "academic_search" },
+        { name: "paper_detail" },
+        { name: "unrelated_tool" },
+      ],
+    };
+
+    const result = await researchToolsPointer.execute("call-1", {}, undefined, undefined, ctx as never);
+
+    expect(result.content).toEqual([
+      {
+        type: "text",
+        text:
+          "Hidden research tools (callable from codemode only):\n" +
+          "- academic_search → tools.academic_search(...)\n" +
+          "- paper_detail → tools.paper_detail(...)",
+      },
+    ]);
+    expect(result.details).toEqual({ hidden: ["academic_search", "paper_detail"] });
+    expect(result).not.toHaveProperty("structuredContent");
+  });
+
+  it("reports when no hidden tool is registered", async () => {
+    const result = await researchToolsPointer.execute(
+      "call-2",
+      {},
+      undefined,
+      undefined,
+      { tools: [{ name: "read" }] } as never
+    );
+
+    expect(result.content[0].text).toContain("(none registered)");
+    expect(result.details).toEqual({ hidden: [] });
+  });
+
+  it("is registered once by the package extension", () => {
+    const registered: Array<{ name: string }> = [];
+    registerExtension({ registerTool: (tool: { name: string }) => registered.push(tool) } as never);
+
+    expect(registered.filter((tool) => tool.name === "research_tools")).toEqual([
+      researchToolsPointer,
+    ]);
+  });
+});
