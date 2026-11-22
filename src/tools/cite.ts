@@ -14,7 +14,7 @@ function acceptFor(format: CiteFormat): string {
     case "csl-json":
       return "application/vnd.citationstyles.csl+json";
     default:
-      return `text/x-bibliography; style=${format}; locale=en-US`;
+      return `text/x-bibliography; style=${format}`;
   }
 }
 

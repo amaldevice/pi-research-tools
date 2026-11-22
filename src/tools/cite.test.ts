@@ -6,11 +6,11 @@ import registerExtension from "../index.js";
 type Format = "apa" | "ieee" | "vancouver" | "chicago" | "harvard" | "bibtex" | "ris" | "csl-json";
 
 const acceptByFormat: Array<[Format, string]> = [
-  ["apa", "text/x-bibliography; style=apa; locale=en-US"],
-  ["ieee", "text/x-bibliography; style=ieee; locale=en-US"],
-  ["vancouver", "text/x-bibliography; style=vancouver; locale=en-US"],
-  ["chicago", "text/x-bibliography; style=chicago; locale=en-US"],
-  ["harvard", "text/x-bibliography; style=harvard; locale=en-US"],
+  ["apa", "text/x-bibliography; style=apa"],
+  ["ieee", "text/x-bibliography; style=ieee"],
+  ["vancouver", "text/x-bibliography; style=vancouver"],
+  ["chicago", "text/x-bibliography; style=chicago"],
+  ["harvard", "text/x-bibliography; style=harvard"],
   ["bibtex", "application/x-bibtex"],
   ["ris", "application/x-research-info-systems"],
   ["csl-json", "application/vnd.citationstyles.csl+json"],
