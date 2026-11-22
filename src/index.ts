@@ -1,10 +1,12 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { academicSearchTool } from "./tools/academic-search.js";
+import { citeTool } from "./tools/cite.js";
 import { garudaDetailTool } from "./tools/garuda-detail.js";
 import { downloadPaperTool } from "./tools/download-paper.js";
 
 export default function (pi: ExtensionAPI) {
   pi.registerTool(academicSearchTool);
+  pi.registerTool(citeTool);
   pi.registerTool(garudaDetailTool);
   pi.registerTool(downloadPaperTool);
 }
