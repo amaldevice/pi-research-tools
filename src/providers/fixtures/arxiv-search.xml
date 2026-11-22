@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">
+  <title>arXiv Query: all:retrieval augmented generation</title>
+  <id>http://arxiv.org/api/query?search_query=all:rag</id>
+  <opensearch:totalResults xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">6</opensearch:totalResults>
+
+  <entry>
+    <id>http://arxiv.org/abs/2005.11401v2</id>
+    <title>Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks (arXiv)</title>
+    <summary>LONG ARXIV ABSTRACT: Pretrained language models store factual knowledge in their parameters, but cannot readily expand or revise that memory. Retrieval-augmented generation combines a parametric sequence model with a nonparametric dense vector index of Wikipedia, accessed with a learned retriever. We compare two variants that differ in whether the retrieved passages are conditioned on the query only, or on the query and previously generated tokens. Our experiments show that retrieval grounding improves factual specificity and reduces hallucination across knowledge-intensive tasks, while the parametric-only baseline degrades as the required facts move away from the pretraining distribution. We also analyse the effect of retriever quality, index size, and the number of passages on downstream accuracy, and release our code and indices for reproducibility.</summary>
+    <published>2020-05-22T00:00:00Z</published>
+    <updated>2021-01-05T00:00:00Z</updated>
+    <author><name>Wrong Author</name></author>
+    <arxiv:doi>10.48550/arXiv.2005.11401</arxiv:doi>
+    <arxiv:journal_ref>Advances in Neural Information Processing Systems 33</arxiv:journal_ref>
+    <arxiv:primary_term>cs.CL</arxiv:primary_term>
+    <link href="http://arxiv.org/pdf/2005.11401v2" title="pdf" type="application/pdf" />
+  </entry>
+
+  <entry>
+    <id>http://arxiv.org/abs/2103.00002v1</id>
+    <title>A Crossref Paper Without DOI</title>
+    <summary>arXiv version of a paper whose Crossref record has no DOI.</summary>
+    <published>2021-03-01T00:00:00Z</published>
+    <author><name>John Smith</name></author>
+    <link href="http://arxiv.org/pdf/2103.00002v1" title="pdf" type="application/pdf" />
+  </entry>
+
+  <entry>
+    <id>http://arxiv.org/abs/2104.11111v1</id>
+    <title>First arXiv Only Work</title>
+    <summary>Abstract for the first arXiv-only work.</summary>
+    <published>2021-04-02T00:00:00Z</published>
+    <author><name>Researcher One</name></author>
+    <arxiv:primary_term>cs.LG</arxiv:primary_term>
+    <link href="http://arxiv.org/pdf/2104.11111v1" title="pdf" type="application/pdf" />
+  </entry>
+
+  <entry>
+    <id>http://arxiv.org/abs/2105.22222v3</id>
+    <title>Second arXiv Only Work</title>
+    <summary>Abstract for the second arXiv-only work.</summary>
+    <published>2021-05-03T00:00:00Z</published>
+    <author><name>Researcher Two</name></author>
+    <link href="http://arxiv.org/pdf/2105.22222v3" title="pdf" type="application/pdf" />
+  </entry>
+
+  <entry>
+    <id>http://arxiv.org/abs/2106.33333v1</id>
+    <title>Third arXiv Only Work</title>
+    <summary>Abstract for the third arXiv-only work.</summary>
+    <published>2021-06-04T00:00:00Z</published>
+    <author><name>Researcher Three</name></author>
+    <link href="http://arxiv.org/pdf/2106.33333v1" title="pdf" type="application/pdf" />
+  </entry>
+
+  <entry>
+    <id>http://arxiv.org/abs/2107.44444v1</id>
+    <title>Fourth arXiv Only Work</title>
+    <summary>Abstract for the fourth arXiv-only work.</summary>
+    <published>2021-07-05T00:00:00Z</published>
+    <author><name>Researcher Four</name></author>
+    <link href="http://arxiv.org/pdf/2107.44444v1" title="pdf" type="application/pdf" />
+  </entry>
+</feed>

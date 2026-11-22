@@ -12,16 +12,26 @@ The package owns three things:
 3. **Hiding** — its own tools, and pi-web-access's, stay out of the main context while remaining
    callable from codemode.
 
-Items 2 and 3 arrive with the unified release. Today the package ships item 1, and the pointer
-still lives in `~/.pi/agent/extensions/hide-research-tools.ts`.
+Hiding now lives in this package (via the pointer's `prepareLoadout` hook); the separate
+`~/.pi/agent/extensions/hide-research-tools.ts` extension is gone. `research_tools` is the only
+research tool declared to the model in the main context. The other tools stay registered and
+callable from codemode scripts, and pi-web-access's tools are hidden too — including renamed
+identifiers read from `~/.pi/agent/web-search.json` (or `~/.pi/web-search.json`).
 
 ## Tools
 
+The main context sees only `research_tools`; call it to list the hidden tools currently registered.
+
 | Tool | Description |
 |---|---|
-| `academic_search` | arXiv, Semantic Scholar, OpenAlex, GARUDA, IEEE. `provider: "auto"` fans out, merges, and dedups. |
-| `garuda_detail` | Full GARUDA article page (abstract, authors, PDF, citation) by id or URL. |
+| `research_tools` | Pointer listing the hidden tools. Parameters: `{}`. No output schema. |
+| `academic_search` | arXiv, Semantic Scholar, OpenAlex, Crossref, GARUDA, IEEE. `provider: "auto"` fans out, merges by DOI → arXiv id → title, and reports partial failures. |
+| `paper_detail` | Resolve a DOI, arXiv id, GARUDA id/URL, or paper URL to a full merged record. |
 | `download_paper` | arXiv PDF → `~/Downloads/arxiv/`. |
+| `cite` | Format a DOI in APA, IEEE, Vancouver, Chicago, Harvard, BibTeX, RIS, or CSL-JSON. |
+| `snowball` | Walk a seed DOI to Crossref references and OpenAlex citations. |
+| `alpha_search` | Search alphaXiv directly, outside the fan-out. |
+| `hf_search` | Find HuggingFace models, datasets, and spaces. |
 
 ## Keys
 
@@ -47,3 +57,15 @@ pi -e /path/to/pi-research-tools
 ```bash
 npm test
 ```
+
+The offline suite stubs every `fetch`; it never touches the network.
+
+## Smoke check
+
+```bash
+npm run smoke
+```
+
+Calls each of the six `academic_search` providers once with a fixed query and exits non-zero if
+any of them fails. This is a manual live check, so it is deliberately not part of `npm test`: the
+arXiv throttle and OpenAlex's daily budget make repeated automated runs a violation, not a test.

@@ -13,7 +13,8 @@
     "typebox": "*"
   },
   "scripts": {
-    "test": "vitest run"
+    "test": "vitest run",
+    "smoke": "node --import ./scripts/register-ts.mjs src/smoke.ts"
   },
   "devDependencies": {
     "vitest": "^5.0.0"

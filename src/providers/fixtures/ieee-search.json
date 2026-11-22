@@ -1,0 +1,27 @@
+{
+  "records": [
+    {
+      "articleTitle": "Deep Learning for Indonesian Text Classification",
+      "authors": [
+        { "preferredName": "Budi Santoso" },
+        { "preferredName": "Siti Rahmawati" }
+      ],
+      "publicationTitle": "IEEE Access",
+      "publicationYear": 2023,
+      "doi": "10.1109/ACCESS.2023.1234567",
+      "abstract": "We evaluate deep learning models for Indonesian text classification.",
+      "articleNumber": "10123456"
+    },
+    {
+      "articleTitle": "A Survey of Retrieval-Augmented Generation",
+      "authors": [
+        { "preferredName": "Jane Doe" }
+      ],
+      "publicationTitle": "IEEE Transactions on Knowledge and Data Engineering",
+      "publicationYear": 2024,
+      "doi": "10.1109/TKDE.2024.2345678",
+      "abstract": "A concise survey.",
+      "articleNumber": "10234567"
+    }
+  ]
+}
