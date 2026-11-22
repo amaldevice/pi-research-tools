@@ -5,6 +5,7 @@ import { downloadPaperTool } from "./tools/download-paper.js";
 import { citeTool } from "./tools/cite.js";
 import { alphaSearchTool } from "./tools/alpha-search.js";
 import { hfSearchTool } from "./tools/hf-search.js";
+import { researchToolsPointer } from "./tools/research-tools.js";
 
 export default function (pi: ExtensionAPI) {
   pi.registerTool(academicSearchTool);
@@ -13,4 +14,5 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool(citeTool);
   pi.registerTool(alphaSearchTool);
   pi.registerTool(hfSearchTool);
+  pi.registerTool(researchToolsPointer);
 }

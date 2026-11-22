@@ -1,0 +1,133 @@
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { Type } from "typebox";
+import { defineTool } from "@earendil-works/pi-coding-agent";
+
+/** pi-web-access tool identifiers, with the defaults from its web-search.json. */
+export interface WebAccessToolNames {
+  webSearch: string;
+  sourceCheck: string;
+  fetchContent: string;
+  getSearchContent: string;
+}
+
+const DEFAULT_WEB_ACCESS_TOOL_NAMES: WebAccessToolNames = {
+  webSearch: "web_search",
+  sourceCheck: "source_check",
+  fetchContent: "fetch_content",
+  getSearchContent: "get_search_content",
+};
+
+const CONFIG_PATHS = [
+  join(homedir(), ".pi", "agent", "web-search.json"),
+  join(homedir(), ".pi", "web-search.json"),
+];
+
+/** The tools owned by this package. garuda_detail is retired; paper_detail and snowball land with #19/#21. */
+const PACKAGE_TOOL_NAMES = [
+  "academic_search",
+  "paper_detail",
+  "download_paper",
+  "cite",
+  "snowball",
+  "alpha_search",
+  "hf_search",
+];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function renamed(value: unknown, fallback: string): string {
+  return typeof value === "string" && value.length > 0 ? value : fallback;
+}
+
+/** Read pi-web-access's toolNames overrides, falling back to defaults on any config problem. */
+export function readWebAccessToolNames(configPath?: string): WebAccessToolNames {
+  const path =
+    configPath ?? CONFIG_PATHS.find((candidate) => existsSync(candidate)) ?? CONFIG_PATHS[0];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return { ...DEFAULT_WEB_ACCESS_TOOL_NAMES };
+  }
+  const names = isRecord(parsed) && isRecord(parsed.toolNames) ? parsed.toolNames : {};
+  return {
+    webSearch: renamed(names.webSearch, DEFAULT_WEB_ACCESS_TOOL_NAMES.webSearch),
+    sourceCheck: renamed(names.sourceCheck, DEFAULT_WEB_ACCESS_TOOL_NAMES.sourceCheck),
+    fetchContent: renamed(names.fetchContent, DEFAULT_WEB_ACCESS_TOOL_NAMES.fetchContent),
+    getSearchContent: renamed(
+      names.getSearchContent,
+      DEFAULT_WEB_ACCESS_TOOL_NAMES.getSearchContent
+    ),
+  };
+}
+
+/** Every tool the pointer hides: this package's tools plus pi-web-access's (possibly renamed) ones. */
+export function hiddenToolNames(config: WebAccessToolNames): Set<string> {
+  return new Set([
+    ...PACKAGE_TOOL_NAMES,
+    config.webSearch,
+    config.sourceCheck,
+    config.fetchContent,
+    config.getSearchContent,
+  ]);
+}
+
+/** Whether a declared tool name belongs in the hidden set. */
+export function isHidden(name: string, hiddenNames: ReadonlySet<string> | readonly string[]): boolean {
+  return hiddenNames instanceof Set ? hiddenNames.has(name) : hiddenNames.includes(name);
+}
+
+interface Loadout {
+  declared: Array<{ name: string }>;
+}
+
+interface PointerContext {
+  tools: Array<{ name: string }>;
+}
+
+/**
+ * The one tool declared to the model. Hiding uses codemode's own mechanism
+ * (`prepareLoadout` + `hiddenDeclarations`): the other tools stay active and
+ * callable from scripts, but their declarations are left out of requests.
+ */
+export const researchToolsPointer = defineTool({
+  name: "research_tools",
+  label: "research_tools",
+  // pi only calls prepareLoadout for active tools.
+  defaultActive: true,
+  description:
+    "Pointer to the hidden research tools. They are NOT declared to the model — call them from a " +
+    "codemode script via tools.<name>(), e.g. await tools.academic_search({ query: '...' }). " +
+    "Call this tool only to list which research tools are currently registered.",
+  promptSnippet:
+    "Research tools are hidden from direct calls — reach them through codemode scripts (tools.<name>()). " +
+    "Call research_tools to list them.",
+  parameters: Type.Object({}),
+  prepareLoadout(loadout: Loadout, configPath?: string) {
+    const hidden = hiddenToolNames(readWebAccessToolNames(configPath));
+    const declaredNames = new Set(loadout.declared.map((tool) => tool.name));
+    const hiddenDeclarations = [...declaredNames].filter((name) => isHidden(name, hidden));
+    return hiddenDeclarations.length > 0 ? { hiddenDeclarations } : undefined;
+  },
+  async execute(_toolCallId, _params, _signal, _onUpdate, ctx: PointerContext) {
+    const hidden = hiddenToolNames(readWebAccessToolNames());
+    const registered = ctx.tools
+      .map((tool) => tool.name)
+      .filter((name) => isHidden(name, hidden))
+      .sort();
+    const lines = registered.map((name) => `- ${name} → tools.${name}(...)`).join("\n");
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: `Hidden research tools (callable from codemode only):\n${lines || "(none registered)"}`,
+        },
+      ],
+      details: { hidden: registered },
+    };
+  },
+});
