@@ -1,7 +1,7 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import registerExtension from "../index.js";
 import {
   hiddenToolNames,
@@ -17,6 +17,11 @@ function writeConfig(name: string, contents: string): string {
   writeFileSync(path, contents);
   return path;
 }
+
+afterEach(() => {
+  // Env overrides are per-test; never leak them into the next test or file.
+  vi.unstubAllEnvs();
+});
 
 afterAll(() => {
   rmSync(tempDir, { recursive: true, force: true });
@@ -80,6 +85,51 @@ describe("readWebAccessToolNames", () => {
     const path = writeConfig("array.json", "[]");
 
     expect(readWebAccessToolNames(path)).toEqual({
+      webSearch: "web_search",
+      sourceCheck: "source_check",
+      fetchContent: "fetch_content",
+      getSearchContent: "get_search_content",
+    });
+  });
+});
+
+describe("readWebAccessToolNames with env overrides", () => {
+  it("honours PI_CODING_AGENT_DIR ahead of XDG_CONFIG_HOME", () => {
+    const agentDir = mkdtempSync(join(tempDir, "agent-"));
+    const xdgDir = mkdtempSync(join(tempDir, "xdg-"));
+    mkdirSync(join(xdgDir, "pi"), { recursive: true });
+    writeFileSync(
+      join(agentDir, "web-search.json"),
+      JSON.stringify({ toolNames: { webSearch: "agent_web" } })
+    );
+    writeFileSync(
+      join(xdgDir, "pi", "web-search.json"),
+      JSON.stringify({ toolNames: { webSearch: "xdg_web" } })
+    );
+    vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+    vi.stubEnv("XDG_CONFIG_HOME", xdgDir);
+
+    expect(readWebAccessToolNames().webSearch).toBe("agent_web");
+    const result = researchToolsPointer.prepareLoadout({ declared: [{ name: "agent_web" }] });
+    expect(result?.hiddenDeclarations).toEqual(["agent_web"]);
+  });
+
+  it("honours $XDG_CONFIG_HOME/pi when PI_CODING_AGENT_DIR is unset", () => {
+    const xdgDir = mkdtempSync(join(tempDir, "xdg2-"));
+    mkdirSync(join(xdgDir, "pi"), { recursive: true });
+    writeFileSync(
+      join(xdgDir, "pi", "web-search.json"),
+      JSON.stringify({ toolNames: { fetchContent: "xdg_fetch" } })
+    );
+    vi.stubEnv("XDG_CONFIG_HOME", xdgDir);
+
+    expect(readWebAccessToolNames().fetchContent).toBe("xdg_fetch");
+  });
+
+  it("falls back to defaults when the XDG config does not exist", () => {
+    vi.stubEnv("XDG_CONFIG_HOME", mkdtempSync(join(tempDir, "xdg3-")));
+
+    expect(readWebAccessToolNames()).toEqual({
       webSearch: "web_search",
       sourceCheck: "source_check",
       fetchContent: "fetch_content",

@@ -19,10 +19,25 @@ const DEFAULT_WEB_ACCESS_TOOL_NAMES: WebAccessToolNames = {
   getSearchContent: "get_search_content",
 };
 
-const CONFIG_PATHS = [
-  join(homedir(), ".pi", "agent", "web-search.json"),
-  join(homedir(), ".pi", "web-search.json"),
-];
+/** Mirror pi-web-access's getWebSearchConfigDir precedence, in order. */
+function configCandidates(): string[] {
+  const explicitDir = process.env.PI_CODING_AGENT_DIR;
+  if (explicitDir) return [join(explicitDir, "web-search.json")];
+
+  const legacy = join(homedir(), ".pi", "web-search.json");
+  const xdgConfigHome = process.env.XDG_CONFIG_HOME;
+  if (xdgConfigHome) {
+    const xdg = join(xdgConfigHome, "pi", "web-search.json");
+    if (existsSync(xdg)) return [xdg, legacy];
+    if (existsSync(legacy)) return [legacy, xdg];
+    return [xdg, legacy];
+  }
+
+  const agent = join(homedir(), ".pi", "agent", "web-search.json");
+  if (existsSync(agent)) return [agent, legacy];
+  if (existsSync(legacy)) return [legacy, agent];
+  return [agent, legacy];
+}
 
 /** The tools owned by this package. garuda_detail is retired; paper_detail and snowball land with #19/#21. */
 const PACKAGE_TOOL_NAMES = [
@@ -45,8 +60,8 @@ function renamed(value: unknown, fallback: string): string {
 
 /** Read pi-web-access's toolNames overrides, falling back to defaults on any config problem. */
 export function readWebAccessToolNames(configPath?: string): WebAccessToolNames {
-  const path =
-    configPath ?? CONFIG_PATHS.find((candidate) => existsSync(candidate)) ?? CONFIG_PATHS[0];
+  const candidates = configCandidates();
+  const path = configPath ?? candidates.find((candidate) => existsSync(candidate)) ?? candidates[0];
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(path, "utf8"));
