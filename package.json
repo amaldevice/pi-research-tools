@@ -4,6 +4,9 @@
   "description": "Academic research tools for pi: paper search across arXiv, Semantic Scholar, OpenAlex, GARUDA, and IEEE, plus GARUDA detail and arXiv PDF download",
   "type": "module",
   "private": true,
+  "bin": {
+    "pi-research": "bin/pi-research.mjs"
+  },
   "pi": {
     "extensions": ["src/index.ts"]
   },
@@ -14,7 +17,8 @@
   },
   "scripts": {
     "test": "vitest run",
-    "smoke": "node --import ./scripts/register-ts.mjs src/smoke.ts"
+    "smoke": "node --import ./scripts/register-ts.mjs src/smoke.ts",
+    "research": "node --import ./scripts/register-ts.mjs src/cli-main.ts"
   },
   "devDependencies": {
     "vitest": "^5.0.0"
