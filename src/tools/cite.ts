@@ -5,6 +5,9 @@ import { fail, messageOf } from "../errors.js";
 const formats = ["apa", "ieee", "vancouver", "chicago", "harvard", "bibtex", "ris", "csl-json"] as const;
 type CiteFormat = (typeof formats)[number];
 
+/** Abort deadline for DOI resolution, matching the other citation/detail network operations. */
+const TIMEOUT_MS = 6000;
+
 /** doi.org selects the format from Accept; bibtex/ris/csl-json are not CSL styles. */
 function acceptFor(format: CiteFormat): string {
   switch (format) {
@@ -43,21 +46,29 @@ export const citeTool = {
   }),
   async execute(_toolCallId: string, params: { id: string; format: CiteFormat }) {
     const { id, format } = params;
-    let response: Response;
+    // Explicit timer (not AbortSignal.timeout) so the deadline also fires under
+    // fake timers. Aborting rejects both a stalled fetch and an in-flight body read.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
-      response = await fetch(doiUrl(id), { headers: { Accept: acceptFor(format) } });
+      const response = await fetch(doiUrl(id), {
+        headers: { Accept: acceptFor(format) },
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        return fail(`Error: could not resolve DOI ${id} (${response.status} ${response.statusText})`);
+      }
+      const citation = await response.text();
+      return {
+        content: [{ type: "text" as const, text: citation }],
+        structuredContent: { id, format, citation },
+        isError: false,
+        details: {},
+      };
     } catch (error) {
       return fail(`Error: could not resolve DOI ${id}: ${messageOf(error)}`);
+    } finally {
+      clearTimeout(timer);
     }
-    if (!response.ok) {
-      return fail(`Error: could not resolve DOI ${id} (${response.status} ${response.statusText})`);
-    }
-    const citation = await response.text();
-    return {
-      content: [{ type: "text" as const, text: citation }],
-      structuredContent: { id, format, citation },
-      isError: false,
-      details: {},
-    };
   },
 };
