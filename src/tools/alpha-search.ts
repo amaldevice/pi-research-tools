@@ -27,7 +27,7 @@ export const alphaSearchTool = {
     mode: Type.Optional(
       StringEnum(["semantic", "keyword", "agentic", "both", "all"] as const, {
         description: "Default 'semantic'; advisory on the keyless route.",
-      })
+      }),
     ),
   }),
   async execute(_toolCallId: string, params: { query: string; mode?: AlphaSearchMode }) {
@@ -38,7 +38,12 @@ export const alphaSearchTool = {
       const results = await alphaxivSearch(query, { mode });
       const payload: AlphaSearchPayload = { query, results, errors: [] };
       return {
-        content: [{ type: "text" as const, text: `Mode: ${mode}\n` + renderPapers(results, payload.errors) }],
+        content: [
+          {
+            type: "text" as const,
+            text: `Mode: ${mode}\n` + renderPapers(results, payload.errors),
+          },
+        ],
         structuredContent: payload,
         isError: false,
         details: {},

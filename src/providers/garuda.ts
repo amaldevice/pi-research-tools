@@ -8,7 +8,14 @@ const GARUDA_BASE = "https://garuda.kemdiktisaintek.go.id";
 
 export async function garudaSearch(
   query: string,
-  opts: { numResults?: number; searchField?: string; yearFrom?: number; yearTo?: number; pdfOnly?: boolean; signal?: AbortSignal }
+  opts: {
+    numResults?: number;
+    searchField?: string;
+    yearFrom?: number;
+    yearTo?: number;
+    pdfOnly?: boolean;
+    signal?: AbortSignal;
+  },
 ): Promise<Paper[]> {
   const params = new URLSearchParams({ q: query, page: "1" });
   if (opts.searchField) params.set("select", opts.searchField);
@@ -18,7 +25,7 @@ export async function garudaSearch(
 
   const timeoutSignal = AbortSignal.timeout(PROVIDER_TIMEOUT_MS.garuda);
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutSignal]) : timeoutSignal;
-  const res = await fetch(`${GARUDA_BASE}/documents?${params}`, {
+  const res = await fetch(`${GARUDA_BASE}/documents?${params.toString()}`, {
     headers: {
       "User-Agent": "Mozilla/5.0 mimo-web-search/0.7",
       Accept: "text/html,application/xhtml+xml",
@@ -54,12 +61,15 @@ export function parseGarudaHtml(html: string, limit = 5): Paper[] {
       .filter(Boolean);
 
     // Journal from the subtitle xmp tags
-    const subtitles = [...item.matchAll(/<xmp[^>]*class="[^"]*subtitle-article[^"]*"[^>]*>([\s\S]*?)<\/xmp>/gi)]
-      .map((m) => clean(stripTags(m[1])));
+    const subtitles = [
+      ...item.matchAll(/<xmp[^>]*class="[^"]*subtitle-article[^"]*"[^>]*>([\s\S]*?)<\/xmp>/gi),
+    ].map((m) => clean(stripTags(m[1])));
     const venue = subtitles[0] || undefined;
 
     // Abstract
-    const abstractMatch = item.match(/<xmp[^>]*class="[^"]*abstract-article[^"]*"[^>]*>([\s\S]*?)<\/xmp>/i);
+    const abstractMatch = item.match(
+      /<xmp[^>]*class="[^"]*abstract-article[^"]*"[^>]*>([\s\S]*?)<\/xmp>/i,
+    );
     const abstract = abstractMatch ? clean(stripTags(abstractMatch[1])) : "";
 
     // DOI: keep articles without one, since dedup falls back to normalized title.
@@ -102,13 +112,16 @@ function absoluteUrl(value: string): string {
 }
 
 function stripTags(html: string): string {
-  return html
-    .replace(/<[^>]+>/g, "")
-    .replace(/&(?:amp|lt|gt|quot|apos|nbsp|#39);/g, (entity) => {
-      const entities: Record<string, string> = {
-        "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"',
-        "&apos;": "'", "&nbsp;": " ", "&#39;": "'",
-      };
-      return entities[entity] ?? entity;
-    });
+  return html.replace(/<[^>]+>/g, "").replace(/&(?:amp|lt|gt|quot|apos|nbsp|#39);/g, (entity) => {
+    const entities: Record<string, string> = {
+      "&amp;": "&",
+      "&lt;": "<",
+      "&gt;": ">",
+      "&quot;": '"',
+      "&apos;": "'",
+      "&nbsp;": " ",
+      "&#39;": "'",
+    };
+    return entities[entity] ?? entity;
+  });
 }

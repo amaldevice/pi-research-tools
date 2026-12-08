@@ -20,11 +20,12 @@ const sampleResponse = [
 ];
 
 function stubFetch(body: unknown = sampleResponse, status = 200) {
-  const fetchMock = vi.fn(async () =>
-    new Response(JSON.stringify(body), {
-      status,
-      headers: { "Content-Type": "application/json" },
-    })
+  const fetchMock = vi.fn(
+    async (_input: string | URL | Request) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "Content-Type": "application/json" },
+      }),
   );
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
@@ -88,7 +89,8 @@ describe("alpha_search tool", () => {
     const result = await alphaSearchTool.execute("call-1", { query: "rag" });
 
     expect(result.content[0].text).toBe(
-      "Mode: semantic\n" + renderPapers(result.structuredContent.results, result.structuredContent.errors)
+      "Mode: semantic\n" +
+        renderPapers(result.structuredContent.results, result.structuredContent.errors),
     );
     expect(result.content[0].text).toContain("### 1. Gated attention for long-context models");
     expect(result.content[0].text).toContain("URL: https://www.alphaxiv.org/paper/2501.12345");
@@ -106,9 +108,12 @@ describe("alpha_search tool", () => {
   });
 
   it("reports a fetch failure in errors with no results", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => {
-      throw new Error("alphaXiv offline");
-    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("alphaXiv offline");
+      }),
+    );
 
     const result = await alphaSearchTool.execute("call-1", { query: "rag" });
 
@@ -148,12 +153,23 @@ describe("alpha_search tool", () => {
 
   it("routes total failure to CLI exit 1 and success to exit 0", async () => {
     const { runCli } = await import("../cli.js");
-    const tools = (extra: object) => ({
-      search: undefined, detail: undefined, cite: undefined, snowball: undefined,
-      download: undefined, hf: undefined, ...extra,
-    }) as never;
+    const tools = (extra: object) =>
+      ({
+        search: undefined,
+        detail: undefined,
+        cite: undefined,
+        snowball: undefined,
+        download: undefined,
+        hf: undefined,
+        ...extra,
+      }) as never;
 
-    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("alphaXiv offline"); }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("alphaXiv offline");
+      }),
+    );
     const failed = await runCli(["alpha", "rag"], tools({ alpha: alphaSearchTool }));
     expect(failed.exitCode).toBe(1);
     expect(failed.stdout).toBe("");

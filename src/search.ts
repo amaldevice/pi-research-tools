@@ -30,7 +30,7 @@ export function attemptedProviders(provider?: AcademicProvider | "auto"): Academ
  */
 export function gradeFanout(
   payload: AcademicSearchPayload,
-  requestedProvider?: AcademicProvider | "auto"
+  requestedProvider?: AcademicProvider | "auto",
 ): { isError: boolean; totalFailure: boolean } {
   const succeeded = payload.providers.length;
   const totalFailure = succeeded === 0;
@@ -80,7 +80,7 @@ interface BudgetedAttempt<T> {
 function withBudget<T>(
   name: AcademicProvider,
   run: (signal: AbortSignal) => Promise<T>,
-  callerSignal?: AbortSignal
+  callerSignal?: AbortSignal,
 ): BudgetedAttempt<T> {
   const ms = PROVIDER_TIMEOUT_MS[name];
   const controller = new AbortController();
@@ -137,7 +137,7 @@ function withBudget<T>(
       (error) => {
         markRunSettled();
         settle(() => reject(error));
-      }
+      },
     );
   });
 
@@ -152,9 +152,10 @@ export async function runProvider(
   name: AcademicProvider,
   query: string,
   numResults?: number,
-  opts?: { signal?: AbortSignal }
+  opts?: { signal?: AbortSignal },
 ): Promise<Paper[]> {
-  const attempt = () => withBudget(name, (signal) => callProvider(name, query, numResults, { signal }), opts?.signal);
+  const attempt = () =>
+    withBudget(name, (signal) => callProvider(name, query, numResults, { signal }), opts?.signal);
   const first = attempt();
   let firstRunSettled = false;
   void first.runSettled.then(() => {
@@ -198,15 +199,18 @@ export function mergePapers(groups: ProviderPapers[], opts: MergePapersOptions =
   for (const group of ordered) {
     for (const paper of group.papers) {
       // Citation counts are OpenAlex-only: never let another provider introduce one.
-      const incoming: Paper = group.provider === "openalex"
-        ? paper
-        : withoutCitationCount(paper);
+      const incoming: Paper = group.provider === "openalex" ? paper : withoutCitationCount(paper);
       const keys = paperKeys(incoming);
-      const existing = keys.map((key) => keyIndex.get(key)).find((i): i is number => i !== undefined);
+      const existing = keys
+        .map((key) => keyIndex.get(key))
+        .find((i): i is number => i !== undefined);
 
       if (existing === undefined) {
         const index = merged.length;
-        merged.push({ ...incoming, providers: uniqueProviders([group.provider, ...incoming.providers]) });
+        merged.push({
+          ...incoming,
+          providers: uniqueProviders([group.provider, ...incoming.providers]),
+        });
         for (const key of keys) keyIndex.set(key, index);
       } else {
         merged[existing] = fillFrom(merged[existing], incoming, group.provider);
@@ -236,11 +240,11 @@ export async function academicSearch(
   query: string,
   numResults = 5,
   provider?: AcademicProvider | "auto",
-  opts?: { signal?: AbortSignal }
+  opts?: { signal?: AbortSignal },
 ): Promise<AcademicSearchPayload> {
   const names = attemptedProviders(provider);
   const settled = await Promise.allSettled(
-    names.map((name) => runProvider(name, query, numResults, opts))
+    names.map((name) => runProvider(name, query, numResults, opts)),
   );
 
   const groups: ProviderPapers[] = [];
@@ -269,7 +273,7 @@ export async function academicSearch(
     throw new Error(
       `academic_search: all ${names.length} providers failed (${errors
         .map((error) => `${error.provider}: ${error.message}`)
-        .join("; ")})`
+        .join("; ")})`,
     );
   }
   return payload;
@@ -283,9 +287,8 @@ function fillFrom(target: Paper, other: Paper, provider: string): Paper {
   out.doi = fill(out.doi, other.doi);
   // arXiv is authoritative for arxivId, ahead of Semantic Scholar regardless of
   // the general provider priority (S2 ranks above arXiv for all other fields).
-  out.arxivId = provider === "arxiv" && other.arxivId
-    ? other.arxivId
-    : fill(out.arxivId, other.arxivId);
+  out.arxivId =
+    provider === "arxiv" && other.arxivId ? other.arxivId : fill(out.arxivId, other.arxivId);
   out.venue = fill(out.venue, other.venue);
   out.year = fill(out.year, other.year);
   out.pdfUrl = fill(out.pdfUrl, other.pdfUrl);
@@ -315,7 +318,13 @@ function uniqueProviders(providers: string[]): string[] {
 
 function paperKeys(paper: Paper): string[] {
   const keys: string[] = [];
-  if (paper.doi) keys.push(`doi:${paper.doi.trim().toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//, "")}`);
+  if (paper.doi)
+    keys.push(
+      `doi:${paper.doi
+        .trim()
+        .toLowerCase()
+        .replace(/^https?:\/\/(dx\.)?doi\.org\//, "")}`,
+    );
   if (paper.arxivId) keys.push(`arxiv:${paper.arxivId.toLowerCase().replace(/v\d+$/, "")}`);
   if (paper.title) keys.push(`title:${paper.title.toLowerCase().replace(/[^a-z0-9]+/g, "")}`);
   return keys;

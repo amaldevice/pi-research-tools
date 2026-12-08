@@ -5,7 +5,9 @@ import { join } from "node:path";
 // arXiv PDF download — keyless
 const DOWNLOAD_DIR = join(homedir(), "Downloads", "arxiv");
 
-export async function downloadArxivPdf(paperId: string): Promise<{ success: boolean; path?: string; error?: string }> {
+export async function downloadArxivPdf(
+  paperId: string,
+): Promise<{ success: boolean; path?: string; error?: string }> {
   // Clean paper ID (handle URLs and version suffixes)
   const cleanId = paperId.split("/").pop()?.replace(/v\d+$/, "") ?? paperId;
 

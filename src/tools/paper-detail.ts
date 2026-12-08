@@ -7,7 +7,11 @@ import { parseCrossrefResponse } from "../providers/crossref.js";
 import { parseOpenAlexResponse } from "../providers/openalex.js";
 import { parseSemanticScholarResponse } from "../providers/semantic-scholar.js";
 import { ARXIV_API, arxivFetch, parseArxivXml } from "../providers/arxiv.js";
-import { fetchGarudaDetail, garudaDetailUrl, type GarudaDetail } from "../providers/garuda-detail.js";
+import {
+  fetchGarudaDetail,
+  garudaDetailUrl,
+  type GarudaDetail,
+} from "../providers/garuda-detail.js";
 import { renderPapers } from "../render.js";
 
 const S2_FIELDS = "title,abstract,url,year,venue,authors,externalIds,openAccessPdf";
@@ -37,7 +41,7 @@ async function openalexByDoi(doi: string): Promise<Paper[]> {
 /** S2 single-entity responses are a bare paper, not `data[]`. */
 async function semanticScholarBy(kind: "DOI" | "ARXIV", value: string): Promise<Paper[]> {
   const data = await json(
-    `https://api.semanticscholar.org/graph/v1/paper/${kind}:${encodeURIComponent(value)}?fields=${S2_FIELDS}`
+    `https://api.semanticscholar.org/graph/v1/paper/${kind}:${encodeURIComponent(value)}?fields=${S2_FIELDS}`,
   );
   return parseSemanticScholarResponse({ data: [data] });
 }
@@ -98,7 +102,7 @@ export function garudaDetailToPaper(detail: GarudaDetail): Paper {
     ...(detail.journal ? { venue: detail.journal } : {}),
     ...(year ? { year: Number(year) } : {}),
     ...(detail.abstract ? { abstract: detail.abstract } : {}),
-    ...((detail.fullPdf || detail.downloadOriginal)
+    ...(detail.fullPdf || detail.downloadOriginal
       ? { pdfUrl: detail.fullPdf || detail.downloadOriginal }
       : {}),
     providers: ["garuda"],
@@ -123,8 +127,9 @@ async function resolveUrl(url: string): Promise<Identifier> {
 
   if (res.ok) {
     const html = await res.text();
-    const doiTag = html.match(/<meta[^>]+name=["']citation_doi["'][^>]+content=["']([^"']+)["']/i)
-      ?? html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']citation_doi["']/i);
+    const doiTag =
+      html.match(/<meta[^>]+name=["']citation_doi["'][^>]+content=["']([^"']+)["']/i) ??
+      html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']citation_doi["']/i);
     if (doiTag) {
       const doi = normalizeDoi(doiTag[1]);
       if (doi) return { type: "doi", value: doi };
@@ -144,7 +149,9 @@ async function resolveUrl(url: string): Promise<Identifier> {
  * `mergePapers`: Crossref for bibliographic fields, arXiv then S2 for arxivId,
  * OpenAlex then S2 for pdfUrl, longest abstract, OpenAlex-only citationCount.
  */
-export async function resolvePaperDetail(id: string): Promise<{ paper: Paper; errors: ProviderError[] }> {
+export async function resolvePaperDetail(
+  id: string,
+): Promise<{ paper: Paper; errors: ProviderError[] }> {
   let identifier = detectIdentifier(id);
   if (identifier.type === "unknown") throw new Error(identifier.message);
   if (identifier.type === "url") {
@@ -157,7 +164,7 @@ export async function resolvePaperDetail(id: string): Promise<{ paper: Paper; er
   const collect = async (
     lookups: Lookup[],
     matches: (paper: Paper) => boolean,
-    expected: string
+    expected: string,
   ): Promise<Paper[]> => {
     const collected: Paper[] = [];
     const settled = await Promise.allSettled(lookups.map((lookup) => lookup.load()));
@@ -195,7 +202,9 @@ export async function resolvePaperDetail(id: string): Promise<{ paper: Paper; er
       throw new Error(`GARUDA lookup failed: ${messageOf(error)}`);
     }
     if (detail.error || !detail.title) {
-      throw new Error(`Could not resolve GARUDA article ${identifier.value}${detail.error ? `: ${detail.error}` : ""}`);
+      throw new Error(
+        `Could not resolve GARUDA article ${identifier.value}${detail.error ? `: ${detail.error}` : ""}`,
+      );
     }
     groups.push({ provider: "garuda", papers: [garudaDetailToPaper(detail)] });
     // A GARUDA article without a DOI is never resolved to one by title search.
@@ -214,7 +223,7 @@ export async function resolvePaperDetail(id: string): Promise<{ paper: Paper; er
         { provider: "semantic-scholar", load: () => semanticScholarBy("ARXIV", arxivId) },
       ],
       matchesArxiv(arxivId),
-      `arXiv ${arxivId}`
+      `arXiv ${arxivId}`,
     );
     const doi = preprintPapers.find((paper) => paper.doi)?.doi;
     if (doi) {
@@ -224,7 +233,7 @@ export async function resolvePaperDetail(id: string): Promise<{ paper: Paper; er
           { provider: "openalex", load: () => openalexByDoi(doi) },
         ],
         matchesDoi(doi),
-        `DOI ${doi}`
+        `DOI ${doi}`,
       );
     } else {
       const message = "no DOI in arXiv or Semantic Scholar response; skipped DOI-based lookup";
@@ -238,9 +247,10 @@ export async function resolvePaperDetail(id: string): Promise<{ paper: Paper; er
   const papers = mergePapers(groups, { truncateAbstract: false });
   // Every failure message names each provider outcome, so an empty fan-out and
   // a fan-out of unrelated records stay distinguishable from hard lookup errors.
-  const outcomeSummary = errors.length > 0
-    ? errors.map((error) => `${error.provider}: ${error.message}`).join("; ")
-    : "no provider details";
+  const outcomeSummary =
+    errors.length > 0
+      ? errors.map((error) => `${error.provider}: ${error.message}`).join("; ")
+      : "no provider details";
   if (papers.length === 0) {
     throw new Error(`No paper found for ${id} (${outcomeSummary})`);
   }
@@ -252,7 +262,7 @@ export async function resolvePaperDetail(id: string): Promise<{ paper: Paper; er
     const paper = papers.find((candidate) => normalizeArxivForMatch(candidate.arxivId) === want);
     if (!paper) {
       throw new Error(
-        `No matching record for arXiv ${identifier.value} among ${papers.length} provider paper(s) (${outcomeSummary})`
+        `No matching record for arXiv ${identifier.value} among ${papers.length} provider paper(s) (${outcomeSummary})`,
       );
     }
     return { paper, errors };
@@ -262,7 +272,7 @@ export async function resolvePaperDetail(id: string): Promise<{ paper: Paper; er
     const paper = papers.find((candidate) => normalizeDoiForMatch(candidate.doi) === want);
     if (!paper) {
       throw new Error(
-        `No matching record for DOI ${identifier.value} among ${papers.length} provider paper(s) (${outcomeSummary})`
+        `No matching record for DOI ${identifier.value} among ${papers.length} provider paper(s) (${outcomeSummary})`,
       );
     }
     return { paper, errors };
@@ -271,7 +281,9 @@ export async function resolvePaperDetail(id: string): Promise<{ paper: Paper; er
     // GARUDA detail is authoritative; enrichment by DOI must not displace it.
     const paper = papers.find((candidate) => candidate.providers.includes("garuda"));
     if (!paper) {
-      throw new Error(`No matching record for GARUDA article ${identifier.value} (${outcomeSummary})`);
+      throw new Error(
+        `No matching record for GARUDA article ${identifier.value} (${outcomeSummary})`,
+      );
     }
     return { paper, errors };
   }

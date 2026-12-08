@@ -16,7 +16,9 @@ const modelItem = {
 };
 
 function stubFetch(handler: (url: string) => Response) {
-  const fetchMock = vi.fn(async (input: string | URL | Request) => handler(String(input)));
+  const fetchMock = vi.fn(async (input: string | URL | Request, _init?: RequestInit) =>
+    handler(String(input)),
+  );
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
@@ -38,7 +40,7 @@ describe("hf_search tool", () => {
 
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(String(fetchMock.mock.calls[0][0])).toBe(
-      "https://huggingface.co/api/models?search=Qwen3&limit=10"
+      "https://huggingface.co/api/models?search=Qwen3&limit=10",
     );
     expect(result.structuredContent).toEqual({
       query: "Qwen3",
@@ -64,6 +66,7 @@ describe("hf_search tool", () => {
     const expectedPaper = {
       title: "Qwen/Qwen3.8-27B",
       url: "https://huggingface.co/Qwen/Qwen3.8-27B",
+      authors: [],
       abstract:
         "model · pipeline: image-text-to-text · library: peft · license: apache-2.0 · base model: Qwen/Qwen3.8-27B",
       providers: ["huggingface"],
@@ -80,7 +83,7 @@ describe("hf_search tool", () => {
     const result = await hfSearchTool.execute("call-1", { query: "rag", type, numResults: 3 });
 
     expect(String(fetchMock.mock.calls[0][0])).toBe(
-      `https://huggingface.co/api/${segment}?search=rag&limit=3`
+      `https://huggingface.co/api/${segment}?search=rag&limit=3`,
     );
     expect(result.structuredContent.type).toBe(type);
     expect(Value.Check(hfSearchTool.outputSchema, result.structuredContent)).toBe(true);
@@ -96,9 +99,7 @@ describe("hf_search tool", () => {
     const result = await hfSearchTool.execute("call-1", { query: "qwen", type: "all" });
 
     expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(
-      result.structuredContent.results.map((repo) => [repo.id, repo.type])
-    ).toEqual([
+    expect(result.structuredContent.results.map((repo) => [repo.id, repo.type])).toEqual([
       ["Qwen/Qwen3.8-27B", "model"],
       ["org/wiki-dataset", "dataset"],
       ["org/demo-space", "space"],
@@ -114,7 +115,7 @@ describe("hf_search tool", () => {
         { id: "meta/gated-manual", gated: "manual" },
         { id: "meta/gated-object", gated: { url: "https://huggingface.co/meta/gated-object" } },
         { id: "org/open", gated: false },
-      ])
+      ]),
     );
 
     const result = await hfSearchTool.execute("call-1", { query: "llm" });
@@ -173,7 +174,7 @@ describe("hf_search tool", () => {
     ]);
     expect(result.isError).toBe(false);
     expect(result.content[0].text).toContain(
-      "Error: [huggingface/datasets] HuggingFace datasets 503"
+      "Error: [huggingface/datasets] HuggingFace datasets 503",
     );
     expect(Value.Check(hfSearchTool.outputSchema, result.structuredContent)).toBe(true);
   });
@@ -232,12 +233,20 @@ describe("hf_search tool", () => {
 
   it("routes total failure to CLI exit 1 and partial/empty to exit 0", async () => {
     const { runCli } = await import("../cli.js");
-    const tools = (extra: object) => ({
-      search: undefined, detail: undefined, cite: undefined, snowball: undefined,
-      download: undefined, alpha: undefined, ...extra,
-    }) as never;
+    const tools = (extra: object) =>
+      ({
+        search: undefined,
+        detail: undefined,
+        cite: undefined,
+        snowball: undefined,
+        download: undefined,
+        alpha: undefined,
+        ...extra,
+      }) as never;
 
-    stubFetch(() => { throw new Error("offline"); });
+    stubFetch(() => {
+      throw new Error("offline");
+    });
     const total = await runCli(["hf", "qwen"], tools({ hf: hfSearchTool }));
     expect(total.exitCode).toBe(1);
     expect(total.stdout).toBe("");

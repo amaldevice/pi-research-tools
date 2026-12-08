@@ -9,7 +9,7 @@ const parameters = Type.Object({
   type: Type.Optional(
     StringEnum(["model", "dataset", "space", "all"] as const, {
       description: "Artifact type to search. Default 'model'.",
-    })
+    }),
   ),
   numResults: Type.Optional(Type.Number({ description: "Results per type. Default 10." })),
 });
@@ -39,6 +39,7 @@ function toPaper(repo: HfRepo): Paper {
   return {
     title: repo.id,
     url: `https://huggingface.co/${repo.id}`,
+    authors: [],
     abstract: details.join(" · "),
     providers: ["huggingface"],
   };

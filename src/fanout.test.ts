@@ -4,18 +4,37 @@ import { academicSearchTool } from "./tools/academic-search.js";
 import { arxivSearch, resetArxivThrottle } from "./providers/arxiv.js";
 import { resolvePaperDetail } from "./tools/paper-detail.js";
 
-const arxivXml = readFileSync(new URL("./providers/fixtures/arxiv-search.xml", import.meta.url), "utf8");
-const crossrefJson = readFileSync(new URL("./providers/fixtures/crossref-search.json", import.meta.url), "utf8");
-const openalexJson = readFileSync(new URL("./providers/fixtures/openalex-search.json", import.meta.url), "utf8");
-const s2Json = readFileSync(new URL("./providers/fixtures/semantic-scholar-search.json", import.meta.url), "utf8");
-const garudaHtml = readFileSync(new URL("./providers/fixtures/garuda-search.html", import.meta.url), "utf8");
-const ieeeJson = readFileSync(new URL("./providers/fixtures/ieee-search.json", import.meta.url), "utf8");
+const arxivXml = readFileSync(
+  new URL("./providers/fixtures/arxiv-search.xml", import.meta.url),
+  "utf8",
+);
+const crossrefJson = readFileSync(
+  new URL("./providers/fixtures/crossref-search.json", import.meta.url),
+  "utf8",
+);
+const openalexJson = readFileSync(
+  new URL("./providers/fixtures/openalex-search.json", import.meta.url),
+  "utf8",
+);
+const s2Json = readFileSync(
+  new URL("./providers/fixtures/semantic-scholar-search.json", import.meta.url),
+  "utf8",
+);
+const garudaHtml = readFileSync(
+  new URL("./providers/fixtures/garuda-search.html", import.meta.url),
+  "utf8",
+);
+const ieeeJson = readFileSync(
+  new URL("./providers/fixtures/ieee-search.json", import.meta.url),
+  "utf8",
+);
 
 // Captured before fake timers replace process.hrtime, so it measures real elapsed time.
 const realHrtimeBigInt = process.hrtime.bigint.bind(process.hrtime);
 const realElapsedMs = (since: bigint): number => Number(realHrtimeBigInt() - since) / 1e6;
 
-const EMPTY_ARXIV_XML = '<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom"></feed>';
+const EMPTY_ARXIV_XML =
+  '<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom"></feed>';
 const NEVER: () => Promise<Response> = () => new Promise<Response>(() => {});
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -36,22 +55,30 @@ function stubProviders(overrides: FetchOverrides = {}) {
   const fetchMock = vi.fn(async (input: string | URL | Request): Promise<Response> => {
     const url = String(input);
     if (url.includes("api.crossref.org")) {
-      return overrides.crossref ? overrides.crossref() : Promise.resolve(new Response(crossrefJson));
+      return overrides.crossref
+        ? overrides.crossref()
+        : Promise.resolve(new Response(crossrefJson));
     }
     if (url.includes("export.arxiv.org")) {
       return overrides.arxiv ? overrides.arxiv() : Promise.resolve(new Response(arxivXml));
     }
     if (url.includes("api.openalex.org")) {
-      return overrides.openalex ? overrides.openalex() : Promise.resolve(new Response(openalexJson));
+      return overrides.openalex
+        ? overrides.openalex()
+        : Promise.resolve(new Response(openalexJson));
     }
     if (url.includes("api.semanticscholar.org")) {
-      return overrides.semanticScholar ? overrides.semanticScholar() : Promise.resolve(new Response(s2Json));
+      return overrides.semanticScholar
+        ? overrides.semanticScholar()
+        : Promise.resolve(new Response(s2Json));
     }
     if (url.includes("garuda.kemdiktisaintek.go.id")) {
       return overrides.garuda ? overrides.garuda() : Promise.resolve(new Response(garudaHtml));
     }
     if (url.includes("ieeexplore.ieee.org")) {
-      return overrides.ieee ? overrides.ieee() : Promise.resolve(jsonResponse(JSON.parse(ieeeJson)));
+      return overrides.ieee
+        ? overrides.ieee()
+        : Promise.resolve(jsonResponse(JSON.parse(ieeeJson)));
     }
     throw new Error(`Unexpected fetch: ${url}`);
   });
@@ -117,8 +144,8 @@ describe("arXiv throttle", () => {
       return jsonResponse({ data: [] });
     });
     vi.stubGlobal("fetch", fetchMock);
-    const arxivCalls = () => fetchMock.mock.calls
-      .filter((call) => String(call[0]).includes("export.arxiv.org")).length;
+    const arxivCalls = () =>
+      fetchMock.mock.calls.filter((call) => String(call[0]).includes("export.arxiv.org")).length;
     const realStart = realHrtimeBigInt();
 
     const first = resolvePaperDetail("2005.11401");
@@ -175,16 +202,20 @@ describe("retry policy", () => {
   it("retries Crossref and OpenAlex exactly once after a one-second backoff", async () => {
     vi.useFakeTimers();
     const fetchMock = stubProviders({
-      crossref: async () => { throw new Error("Crossref offline"); },
-      openalex: async () => { throw new Error("OpenAlex offline"); },
+      crossref: async () => {
+        throw new Error("Crossref offline");
+      },
+      openalex: async () => {
+        throw new Error("OpenAlex offline");
+      },
     });
 
     const pending = academicSearchTool.execute("call-1", { query: "rag" });
     await vi.advanceTimersByTimeAsync(1);
-    const attempts = () => fetchMock.mock.calls
-      .map((call) => new URL(String(call[0])))
-      .filter((url) => url.host === "api.crossref.org" || url.host === "api.openalex.org")
-      .length;
+    const attempts = () =>
+      fetchMock.mock.calls
+        .map((call) => new URL(String(call[0])))
+        .filter((url) => url.host === "api.crossref.org" || url.host === "api.openalex.org").length;
     expect(attempts()).toBe(2);
 
     await vi.advanceTimersByTimeAsync(500);
@@ -200,10 +231,18 @@ describe("retry policy", () => {
   it("never retries arXiv, Semantic Scholar, GARUDA or IEEE", async () => {
     vi.useFakeTimers();
     const fetchMock = stubProviders({
-      arxiv: async () => { throw new Error("arXiv offline"); },
-      semanticScholar: async () => { throw new Error("S2 offline"); },
-      garuda: async () => { throw new Error("GARUDA offline"); },
-      ieee: async () => { throw new Error("IEEE offline"); },
+      arxiv: async () => {
+        throw new Error("arXiv offline");
+      },
+      semanticScholar: async () => {
+        throw new Error("S2 offline");
+      },
+      garuda: async () => {
+        throw new Error("GARUDA offline");
+      },
+      ieee: async () => {
+        throw new Error("IEEE offline");
+      },
     });
 
     const pending = academicSearchTool.execute("call-1", { query: "rag" });
@@ -221,16 +260,33 @@ describe("retry policy", () => {
 describe("graded isError", () => {
   it("sets isError when fewer than half the providers succeed and fewer than three papers are found", async () => {
     stubProviders({
-      crossref: () => Promise.resolve(jsonResponse({ message: { items: [{
-        DOI: "10.1000/one",
-        title: ["Only Paper"],
-        author: [],
-      }] } })),
-      openalex: async () => { throw new Error("OpenAlex offline"); },
-      semanticScholar: async () => { throw new Error("S2 offline"); },
+      crossref: () =>
+        Promise.resolve(
+          jsonResponse({
+            message: {
+              items: [
+                {
+                  DOI: "10.1000/one",
+                  title: ["Only Paper"],
+                  author: [],
+                },
+              ],
+            },
+          }),
+        ),
+      openalex: async () => {
+        throw new Error("OpenAlex offline");
+      },
+      semanticScholar: async () => {
+        throw new Error("S2 offline");
+      },
       arxiv: () => Promise.resolve(new Response(EMPTY_ARXIV_XML)),
-      garuda: async () => { throw new Error("GARUDA offline"); },
-      ieee: async () => { throw new Error("IEEE offline"); },
+      garuda: async () => {
+        throw new Error("GARUDA offline");
+      },
+      ieee: async () => {
+        throw new Error("IEEE offline");
+      },
     });
 
     vi.useFakeTimers();
@@ -243,9 +299,15 @@ describe("graded isError", () => {
 
   it("keeps isError false with a warning when at least half the providers succeed", async () => {
     stubProviders({
-      crossref: async () => { throw new Error("Crossref offline"); },
-      openalex: async () => { throw new Error("OpenAlex offline"); },
-      semanticScholar: async () => { throw new Error("S2 offline"); },
+      crossref: async () => {
+        throw new Error("Crossref offline");
+      },
+      openalex: async () => {
+        throw new Error("OpenAlex offline");
+      },
+      semanticScholar: async () => {
+        throw new Error("S2 offline");
+      },
     });
 
     vi.useFakeTimers();
@@ -261,10 +323,18 @@ describe("graded isError", () => {
 
   it("keeps isError false when fewer than half succeed but three or more papers are found", async () => {
     stubProviders({
-      semanticScholar: async () => { throw new Error("S2 offline"); },
-      arxiv: async () => { throw new Error("arXiv offline"); },
-      garuda: async () => { throw new Error("GARUDA offline"); },
-      ieee: async () => { throw new Error("IEEE offline"); },
+      semanticScholar: async () => {
+        throw new Error("S2 offline");
+      },
+      arxiv: async () => {
+        throw new Error("arXiv offline");
+      },
+      garuda: async () => {
+        throw new Error("GARUDA offline");
+      },
+      ieee: async () => {
+        throw new Error("IEEE offline");
+      },
     });
 
     const result = await academicSearchTool.execute("call-1", { query: "rag", numResults: 20 });
@@ -276,12 +346,24 @@ describe("graded isError", () => {
 
   it("throws instead of returning an empty payload when every provider fails", async () => {
     stubProviders({
-      crossref: async () => { throw new Error("Crossref offline"); },
-      openalex: async () => { throw new Error("OpenAlex offline"); },
-      semanticScholar: async () => { throw new Error("S2 offline"); },
-      arxiv: async () => { throw new Error("arXiv offline"); },
-      garuda: async () => { throw new Error("GARUDA offline"); },
-      ieee: async () => { throw new Error("IEEE offline"); },
+      crossref: async () => {
+        throw new Error("Crossref offline");
+      },
+      openalex: async () => {
+        throw new Error("OpenAlex offline");
+      },
+      semanticScholar: async () => {
+        throw new Error("S2 offline");
+      },
+      arxiv: async () => {
+        throw new Error("arXiv offline");
+      },
+      garuda: async () => {
+        throw new Error("GARUDA offline");
+      },
+      ieee: async () => {
+        throw new Error("IEEE offline");
+      },
     });
 
     vi.useFakeTimers();
@@ -293,11 +375,26 @@ describe("graded isError", () => {
 
   it("counts a 200-with-empty-results provider as a failure when grading isError", async () => {
     stubProviders({
-      crossref: () => Promise.resolve(jsonResponse({ message: { items: [{
-        DOI: "10.1000/one", title: ["Only Paper"], author: [],
-      }] } })),
-      openalex: async () => { throw new Error("OpenAlex offline"); },
-      semanticScholar: async () => { throw new Error("S2 offline"); },
+      crossref: () =>
+        Promise.resolve(
+          jsonResponse({
+            message: {
+              items: [
+                {
+                  DOI: "10.1000/one",
+                  title: ["Only Paper"],
+                  author: [],
+                },
+              ],
+            },
+          }),
+        ),
+      openalex: async () => {
+        throw new Error("OpenAlex offline");
+      },
+      semanticScholar: async () => {
+        throw new Error("S2 offline");
+      },
       arxiv: () => Promise.resolve(new Response(EMPTY_ARXIV_XML)),
       garuda: () => Promise.resolve(new Response("<html></html>")),
       ieee: () => Promise.resolve(jsonResponse({ records: [] })),
@@ -327,21 +424,38 @@ describe("graded isError", () => {
       ieee: () => Promise.resolve(jsonResponse({ records: [] })),
     });
 
-    await expect(academicSearchTool.execute("call-1", { query: "rag" }))
-      .rejects.toThrow(/all 6 providers failed/);
+    await expect(academicSearchTool.execute("call-1", { query: "rag" })).rejects.toThrow(
+      /all 6 providers failed/,
+    );
   });
 });
 
 describe("single-provider grading (#29)", () => {
-  const oneCrossrefPaper = () => Promise.resolve(jsonResponse({ message: { items: [{
-    DOI: "10.1000/one",
-    title: ["Only Paper"],
-    author: [],
-  }] } }));
-  const twoCrossrefPapers = () => Promise.resolve(jsonResponse({ message: { items: [
-    { DOI: "10.1000/one", title: ["Only Paper"], author: [] },
-    { DOI: "10.1000/two", title: ["Second Paper"], author: [] },
-  ] } }));
+  const oneCrossrefPaper = () =>
+    Promise.resolve(
+      jsonResponse({
+        message: {
+          items: [
+            {
+              DOI: "10.1000/one",
+              title: ["Only Paper"],
+              author: [],
+            },
+          ],
+        },
+      }),
+    );
+  const twoCrossrefPapers = () =>
+    Promise.resolve(
+      jsonResponse({
+        message: {
+          items: [
+            { DOI: "10.1000/one", title: ["Only Paper"], author: [] },
+            { DOI: "10.1000/two", title: ["Second Paper"], author: [] },
+          ],
+        },
+      }),
+    );
 
   it("grades a selected provider returning one paper as success", async () => {
     stubProviders({ crossref: oneCrossrefPaper });
@@ -374,20 +488,30 @@ describe("single-provider grading (#29)", () => {
       crossref: () => Promise.resolve(jsonResponse({ message: { items: [] } })),
     });
 
-    await expect(academicSearchTool.execute("call-1", {
-      query: "rag",
-      provider: "crossref",
-    })).rejects.toThrow(/all 1 providers failed/);
+    await expect(
+      academicSearchTool.execute("call-1", {
+        query: "rag",
+        provider: "crossref",
+      }),
+    ).rejects.toThrow(/all 1 providers failed/);
   });
 
   it("keeps degraded grading for auto fan-out with one surviving provider under three papers", async () => {
     stubProviders({
       crossref: oneCrossrefPaper,
-      openalex: async () => { throw new Error("OpenAlex offline"); },
-      semanticScholar: async () => { throw new Error("S2 offline"); },
+      openalex: async () => {
+        throw new Error("OpenAlex offline");
+      },
+      semanticScholar: async () => {
+        throw new Error("S2 offline");
+      },
       arxiv: () => Promise.resolve(new Response(EMPTY_ARXIV_XML)),
-      garuda: async () => { throw new Error("GARUDA offline"); },
-      ieee: async () => { throw new Error("IEEE offline"); },
+      garuda: async () => {
+        throw new Error("GARUDA offline");
+      },
+      ieee: async () => {
+        throw new Error("IEEE offline");
+      },
     });
 
     vi.useFakeTimers();

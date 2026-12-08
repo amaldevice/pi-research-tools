@@ -32,8 +32,25 @@ export interface CliOutput {
   exitCode: number;
 }
 
-const PROVIDERS = ["auto", "arxiv", "semantic-scholar", "openalex", "crossref", "garuda", "ieee"] as const;
-const FORMATS = ["apa", "ieee", "vancouver", "chicago", "harvard", "bibtex", "ris", "csl-json"] as const;
+const PROVIDERS = [
+  "auto",
+  "arxiv",
+  "semantic-scholar",
+  "openalex",
+  "crossref",
+  "garuda",
+  "ieee",
+] as const;
+const FORMATS = [
+  "apa",
+  "ieee",
+  "vancouver",
+  "chicago",
+  "harvard",
+  "bibtex",
+  "ris",
+  "csl-json",
+] as const;
 const DIRECTIONS = ["backward", "forward", "both"] as const;
 const MODES = ["semantic", "keyword", "agentic", "both", "all"] as const;
 const TYPES = ["model", "dataset", "space", "all"] as const;
@@ -75,10 +92,7 @@ const SPECS = {
   },
   hf: {
     arg: { name: "query", key: "query" },
-    options: [
-      { flag: "--type", key: "type", kind: "enum", values: TYPES },
-      NUM_RESULTS,
-    ],
+    options: [{ flag: "--type", key: "type", kind: "enum", values: TYPES }, NUM_RESULTS],
   },
   download: { arg: { name: "paperId", key: "paperId" }, options: [] },
 } satisfies Record<string, CmdSpec>;
@@ -132,7 +146,9 @@ function parseArgs(command: Command, spec: CmdSpec, tokens: string[]): Record<st
     } else {
       const values = opt.values ?? [];
       if (!values.includes(raw)) {
-        throw new CliError(`Invalid value '${raw}' for ${opt.flag} (expected ${values.join(" | ")})`);
+        throw new CliError(
+          `Invalid value '${raw}' for ${opt.flag} (expected ${values.join(" | ")})`,
+        );
       }
       params[opt.key] = raw;
     }
@@ -143,7 +159,8 @@ function parseArgs(command: Command, spec: CmdSpec, tokens: string[]): Record<st
   params[spec.arg.key] = positionals[0];
 
   for (const opt of spec.options) {
-    if (opt.required && params[opt.key] === undefined) throw new CliError(`Missing required flag: ${opt.flag}`);
+    if (opt.required && params[opt.key] === undefined)
+      throw new CliError(`Missing required flag: ${opt.flag}`);
   }
   return params;
 }
@@ -196,7 +213,9 @@ export async function runCli(argv: string[], tools?: ToolMap): Promise<CliOutput
     const spec = SPECS[command as Command];
 
     if (command === "download" && json) {
-      throw new CliError("download has no structured payload; --json is not supported for download");
+      throw new CliError(
+        "download has no structured payload; --json is not supported for download",
+      );
     }
 
     const params = parseArgs(command as Command, spec, rest);
@@ -210,7 +229,11 @@ export async function runCli(argv: string[], tools?: ToolMap): Promise<CliOutput
       if (result.structuredContent === undefined) {
         return { stdout: "", stderr: "No structured payload available for --json\n", exitCode: 1 };
       }
-      return { stdout: `${JSON.stringify(result.structuredContent, null, 2)}\n`, stderr: "", exitCode: 0 };
+      return {
+        stdout: `${JSON.stringify(result.structuredContent, null, 2)}\n`,
+        stderr: "",
+        exitCode: 0,
+      };
     }
     return { stdout: `${textOf(result)}\n`, stderr: "", exitCode: 0 };
   } catch (error) {

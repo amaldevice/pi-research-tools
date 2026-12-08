@@ -9,7 +9,7 @@ const SELECT = "DOI,title,author,abstract,published,issued,container-title,URL,s
 
 export async function crossrefSearch(
   query: string,
-  opts: { numResults?: number; signal?: AbortSignal }
+  opts: { numResults?: number; signal?: AbortSignal },
 ): Promise<Paper[]> {
   const url = new URL(CROSSREF_API);
   url.searchParams.set("query.bibliographic", query);
@@ -63,13 +63,16 @@ export function parseCrossrefResponse(data: any, limit = 5): Paper[] {
 }
 
 function stripHtml(value: string): string {
-  return value
-    .replace(/<[^>]*>/g, " ")
-    .replace(/&(?:amp|lt|gt|quot|apos|nbsp|#39);/g, (entity) => {
-      const entities: Record<string, string> = {
-        "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"',
-        "&apos;": "'", "&nbsp;": " ", "&#39;": "'",
-      };
-      return entities[entity] ?? entity;
-    });
+  return value.replace(/<[^>]*>/g, " ").replace(/&(?:amp|lt|gt|quot|apos|nbsp|#39);/g, (entity) => {
+    const entities: Record<string, string> = {
+      "&amp;": "&",
+      "&lt;": "<",
+      "&gt;": ">",
+      "&quot;": '"',
+      "&apos;": "'",
+      "&nbsp;": " ",
+      "&#39;": "'",
+    };
+    return entities[entity] ?? entity;
+  });
 }

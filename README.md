@@ -68,6 +68,18 @@ pi -e /path/to/pi-research-tools
 with a fixed query and exits non-zero on any failure. It stays out of `npm test` because the arXiv
 throttle and OpenAlex's daily budget make repeated automated runs a violation, not a test.
 
+## Development checks
+
+`npm run check` runs the full offline gate:
+
+- `oxlint` and type-aware `oxlint` (using `tsrs`)
+- `oxfmt --check`
+- `tsrs --noEmit` and stable TypeScript 7 `tsc --noEmit`
+- `vitest run`
+
+Use `npm run fmt` to write formatting, `npm run lint` for linting alone, and `npm run typecheck` for
+the Rust typecheck. `npm run typecheck:tsc` runs the stable TypeScript compiler as a cross-check.
+
 ## Reference
 
 Pointers for agents. Each line names the material and the branch that reaches it.

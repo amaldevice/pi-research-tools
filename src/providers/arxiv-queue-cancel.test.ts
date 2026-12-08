@@ -71,7 +71,7 @@ describe("arxiv cancelled queue entries (#34)", () => {
     const caller = new AbortController();
     caller.abort(new Error("caller went away"));
     await expect(arxivSearch("never", { signal: caller.signal })).rejects.toThrow(
-      "caller went away"
+      "caller went away",
     );
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -84,7 +84,7 @@ describe("arxiv cancelled queue entries (#34)", () => {
     const caller = new AbortController();
     caller.abort(new Error("caller went away"));
     await expect(arxivSearch("never", { signal: caller.signal })).rejects.toThrow(
-      "caller went away"
+      "caller went away",
     );
 
     const next = arxivSearch("next", {});

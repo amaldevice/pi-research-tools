@@ -2,7 +2,16 @@ import { Type } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { fail, messageOf } from "../errors.js";
 
-const formats = ["apa", "ieee", "vancouver", "chicago", "harvard", "bibtex", "ris", "csl-json"] as const;
+const formats = [
+  "apa",
+  "ieee",
+  "vancouver",
+  "chicago",
+  "harvard",
+  "bibtex",
+  "ris",
+  "csl-json",
+] as const;
 type CiteFormat = (typeof formats)[number];
 
 /** Abort deadline for DOI resolution, matching the other citation/detail network operations. */
@@ -42,7 +51,9 @@ export const citeTool = {
   outputSchema: Type.Object({
     id: Type.String(),
     format: Type.String(),
-    citation: Type.String({ description: "Ready to paste. Formatting artifacts are not cleaned up." }),
+    citation: Type.String({
+      description: "Ready to paste. Formatting artifacts are not cleaned up.",
+    }),
   }),
   async execute(_toolCallId: string, params: { id: string; format: CiteFormat }) {
     const { id, format } = params;
@@ -56,7 +67,9 @@ export const citeTool = {
         signal: controller.signal,
       });
       if (!response.ok) {
-        return fail(`Error: could not resolve DOI ${id} (${response.status} ${response.statusText})`);
+        return fail(
+          `Error: could not resolve DOI ${id} (${response.status} ${response.statusText})`,
+        );
       }
       const citation = await response.text();
       return {
