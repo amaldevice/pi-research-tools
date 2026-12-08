@@ -10,43 +10,87 @@ const MIN_INTERVAL_MS = 3000;
 
 /** Reserved time of the most recent request, including queued ones. */
 let lastRequestAt: number | undefined;
+/** Tail of the serialized slot queue; each waiter releases the next in turn. */
+let queueTail: Promise<void> = Promise.resolve();
 
 /** Test-only: forget the throttle's state so offline tests stay fast. */
 export function resetArxivThrottle(): void {
   lastRequestAt = undefined;
+  queueTail = Promise.resolve();
+}
+
+function abortReason(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException("aborted", "AbortError");
+}
+
+/** Wait for the previous queue entry, but let this caller abandon immediately. */
+function waitForTurn(turn: Promise<void>, signal?: AbortSignal | null): Promise<void> {
+  if (!signal) return turn;
+  if (signal.aborted) return Promise.reject(abortReason(signal));
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      cleanup();
+      reject(abortReason(signal));
+    };
+    const cleanup = () => signal.removeEventListener("abort", onAbort);
+    signal.addEventListener("abort", onAbort, { once: true });
+    turn.then(
+      () => {
+        cleanup();
+        resolve();
+      },
+      (error) => {
+        cleanup();
+        reject(error);
+      }
+    );
+  });
+}
+
+function delay(ms: number, signal?: AbortSignal | null): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      cleanup();
+      reject(abortReason(signal!));
+    };
+    const cleanup = () => signal?.removeEventListener("abort", onAbort);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 /**
- * Reserve the next slot synchronously, then wait for it. Concurrent callers queue
- * behind one another instead of all observing the same stale timestamp.
- * The reservation is kept even when the waiter is cancelled: the slot simply
- * goes unused, so remaining callers keep their order and spacing and the
- * shared throttle is never reset or corrupted.
- * The wait observes the caller's abort signal so a caller cancelled while
- * queued rejects instead of issuing its request when the slot arrives.
+ * Serialize callers through a queue. Cancelling a waiter removes its turn
+ * instead of leaving a reserved hole, so later callers move up without ever
+ * reducing the three-second spacing between actual requests.
  */
 async function waitForSlot(signal?: AbortSignal | null): Promise<void> {
-  // An already-abandoned caller must not consume a slot and delay the next
-  // real request. This check is synchronous with the reservation below, so no
-  // abort can slip between them.
   signal?.throwIfAborted();
-  const now = Date.now();
-  const wait = lastRequestAt === undefined ? 0 : Math.max(0, lastRequestAt + MIN_INTERVAL_MS - now);
-  lastRequestAt = now + wait;
-  if (wait <= 0) return;
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(onSlot, wait);
-    function onSlot(): void {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }
-    function onAbort(): void {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
-      reject(signal?.reason ?? new DOMException("aborted", "AbortError"));
-    }
-    signal?.addEventListener("abort", onAbort, { once: true });
+
+  let release!: () => void;
+  const turn = new Promise<void>((resolve) => {
+    release = resolve;
   });
+  const previous = queueTail;
+  queueTail = turn;
+
+  try {
+    await waitForTurn(previous, signal);
+    signal?.throwIfAborted();
+
+    const now = Date.now();
+    const wait = lastRequestAt === undefined ? 0 : Math.max(0, lastRequestAt + MIN_INTERVAL_MS - now);
+    if (wait > 0) await delay(wait, signal);
+    signal?.throwIfAborted();
+
+    lastRequestAt = Date.now();
+  } finally {
+    release();
+  }
 }
 
 /**
@@ -54,7 +98,7 @@ async function waitForSlot(signal?: AbortSignal | null): Promise<void> {
  * here, so neither can bypass the three-second slot.
  */
 export async function arxivFetch(url: string, init: RequestInit): Promise<Response> {
-  await waitForSlot(init.signal as AbortSignal | null | undefined);
+  await waitForSlot(init.signal);
   // A caller aborted while queued — or in the gap between slot and fetch —
   // must never issue its request.
   init.signal?.throwIfAborted();
@@ -120,8 +164,10 @@ export function parseArxivXml(xml: string, limit = 5): Paper[] {
 }
 
 function bareArxivId(id: string): string | undefined {
-  const last = id.split("/").pop()?.replace(/v\d+$/, "");
-  return last || undefined;
+  // Keep legacy archive categories: /abs/cs/0701001v2 -> cs/0701001.
+  const path = id.match(/\/(?:abs|pdf|html)\/(.+)$/i)?.[1] ?? id;
+  const bare = path.split("?")[0].replace(/\.pdf$/i, "").replace(/v\d+$/i, "");
+  return bare || undefined;
 }
 
 function extractTag(xml: string, tag: string): string | undefined {

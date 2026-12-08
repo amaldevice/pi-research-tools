@@ -46,17 +46,19 @@ describe("arxiv cancelled queue entries (#34)", () => {
     await bSettled;
     expect(fetchedQueries).not.toContain("all:B-cancelled");
 
-    // Advance beyond B's reserved slot (t=3000): B must still never fetch.
+    // Advance beyond B's abandoned turn. C moves up to the next valid slot
+    // (t=3000), and D follows at t=6000; B never fetches.
     await vi.advanceTimersByTimeAsync(2500);
     expect(fetchedQueries).not.toContain("all:B-cancelled");
 
-    // C fires at its reserved slot (t=6000), D at its own (t=9000).
     await vi.advanceTimersByTimeAsync(3000);
     await vi.advanceTimersByTimeAsync(3000);
     await Promise.all([a, c, d]);
 
     expect(fetchedQueries).toEqual(["all:A-first", "all:C-second", "all:D-third"]);
     expect(fetchTimes).toHaveLength(3);
+    const start = fetchTimes[0];
+    expect(fetchTimes).toEqual([start, start + 3000, start + 6000]);
     expect(fetchTimes[1] - fetchTimes[0]).toBeGreaterThanOrEqual(3000);
     expect(fetchTimes[2] - fetchTimes[1]).toBeGreaterThanOrEqual(3000);
   });

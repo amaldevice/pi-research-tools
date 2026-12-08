@@ -449,6 +449,23 @@ describe("paper_detail tool", () => {
     expect(text).toContain("no record matching arXiv 2005.11401");
   });
 
+  it("accepts legacy arXiv ids with their archive category", async () => {
+    const arxivXml = `<?xml version="1.0"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+<entry><id>http://arxiv.org/abs/cs/0701001v2</id><title>Legacy arXiv paper</title></entry>
+</feed>`;
+    stubFetch([
+      [/export\.arxiv\.org\/api\/query/, arxivXml],
+      [/api\.semanticscholar\.org\/graph\/v1\/paper\//, { data: [] }],
+    ]);
+
+    const result = await paperDetailTool.execute("call-1", { id: "cs/0701001v2" });
+
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent!.paper.arxivId).toBe("cs/0701001");
+    expect(result.structuredContent!.paper.title).toBe("Legacy arXiv paper");
+  });
+
   it("reports every provider outcome when all lookups are empty", async () => {
     stubFetch([
       [/api\.crossref\.org\/works\//, { message: { items: [] } }],
