@@ -19,9 +19,24 @@ const crossrefWork = {
     published: { "date-parts": [[2020, 11, 8]] },
     "references-count": 3,
     reference: [
-      { key: "r1", DOI: "10.1109/VACE.2017.3", "article-title": "A DOI-bearing reference", author: "Doe J.", year: 2017 },
-      { key: "r2", unstructured: "P. Ammann , M. E. Delamaro , and J. Ofutt . 2014 . Establishing Theoretical Minimal Sets of Mutants." },
-      { key: "r3", "article-title": "Another cited work", "journal-title": "Some Journal", year: "2019" },
+      {
+        key: "r1",
+        DOI: "10.1109/VACE.2017.3",
+        "article-title": "A DOI-bearing reference",
+        author: "Doe J.",
+        year: 2017,
+      },
+      {
+        key: "r2",
+        unstructured:
+          "P. Ammann , M. E. Delamaro , and J. Ofutt . 2014 . Establishing Theoretical Minimal Sets of Mutants.",
+      },
+      {
+        key: "r3",
+        "article-title": "Another cited work",
+        "journal-title": "Some Journal",
+        year: "2019",
+      },
     ],
   },
 };
@@ -50,11 +65,13 @@ const openalexCitations = {
 };
 
 /** Route by URL so one stub can serve the seed lookup and both edges. */
-function stubFetch(overrides: {
-  crossref?: (url: URL) => { body?: unknown; status?: number; throw?: string };
-  openalexSeed?: (url: URL) => { body?: unknown; status?: number; throw?: string };
-  openalexCitations?: (url: URL) => { body?: unknown; status?: number; throw?: string };
-} = {}) {
+function stubFetch(
+  overrides: {
+    crossref?: (url: URL) => { body?: unknown; status?: number; throw?: string };
+    openalexSeed?: (url: URL) => { body?: unknown; status?: number; throw?: string };
+    openalexCitations?: (url: URL) => { body?: unknown; status?: number; throw?: string };
+  } = {},
+) {
   const fetchMock = vi.fn(async (input: string | URL) => {
     const url = new URL(String(input));
     let response: { body?: unknown; status?: number; throw?: string };
@@ -87,8 +104,8 @@ describe("snowball tool", () => {
     const result = await snowballTool.execute("call-1", { id: DOI });
 
     expect(result.isError).toBe(false);
-    expect(Value.Check(snowballTool.outputSchema, result.structuredContent)).toBe(true);
-    const payload = result.structuredContent;
+    expect(Value.Check(snowballTool.outputSchema, result.structuredContent!)).toBe(true);
+    const payload = result.structuredContent!;
     expect(payload.seed).toEqual({
       title: "Cost measures matter for mutation testing study validity",
       url: `https://doi.org/${DOI}`,
@@ -100,15 +117,19 @@ describe("snowball tool", () => {
     });
 
     const urls = fetchMock.mock.calls.map((call) => new URL(String(call[0])));
-    expect(urls[0].origin + urls[0].pathname).toBe(`https://api.crossref.org/works/${encodeURIComponent(DOI)}`);
-    expect(urls[1].origin + urls[1].pathname).toBe(`https://api.openalex.org/works/https://doi.org/${DOI}`);
+    expect(urls[0].origin + urls[0].pathname).toBe(
+      `https://api.crossref.org/works/${encodeURIComponent(DOI)}`,
+    );
+    expect(urls[1].origin + urls[1].pathname).toBe(
+      `https://api.openalex.org/works/https://doi.org/${DOI}`,
+    );
   });
 
   it("maps Crossref references (including DOI-less ones) and OpenAlex citations", async () => {
     const fetchMock = stubFetch();
 
     const result = await snowballTool.execute("call-1", { id: DOI });
-    const payload = result.structuredContent;
+    const payload = result.structuredContent!;
 
     expect(Value.Check(snowballTool.outputSchema, payload)).toBe(true);
     expect(payload.references).toEqual([
@@ -170,24 +191,24 @@ describe("snowball tool", () => {
     const backwardFetch = stubFetch();
     const backward = await snowballTool.execute("call-1", { id: DOI, direction: "backward" });
     expect(backwardFetch).toHaveBeenCalledTimes(1);
-    expect(backward.structuredContent.references).toHaveLength(3);
-    expect(backward.structuredContent.citations).toEqual([]);
-    expect(Value.Check(snowballTool.outputSchema, backward.structuredContent)).toBe(true);
+    expect(backward.structuredContent!.references).toHaveLength(3);
+    expect(backward.structuredContent!.citations).toEqual([]);
+    expect(Value.Check(snowballTool.outputSchema, backward.structuredContent!)).toBe(true);
     vi.unstubAllGlobals();
 
     const forwardFetch = stubFetch();
     const forward = await snowballTool.execute("call-2", { id: DOI, direction: "forward" });
     expect(forwardFetch).toHaveBeenCalledTimes(3);
-    expect(forward.structuredContent.references).toEqual([]);
-    expect(forward.structuredContent.citations).toHaveLength(2);
-    expect(Value.Check(snowballTool.outputSchema, forward.structuredContent)).toBe(true);
+    expect(forward.structuredContent!.references).toEqual([]);
+    expect(forward.structuredContent!.citations).toHaveLength(2);
+    expect(Value.Check(snowballTool.outputSchema, forward.structuredContent!)).toBe(true);
     vi.unstubAllGlobals();
 
     const bothFetch = stubFetch();
     const both = await snowballTool.execute("call-3", { id: DOI, direction: "both" });
     expect(bothFetch).toHaveBeenCalledTimes(3);
-    expect(both.structuredContent.references).toHaveLength(3);
-    expect(both.structuredContent.citations).toHaveLength(2);
+    expect(both.structuredContent!.references).toHaveLength(3);
+    expect(both.structuredContent!.citations).toHaveLength(2);
   });
 
   it("renders the DOI gap and both sides of the walk", async () => {
@@ -200,7 +221,9 @@ describe("snowball tool", () => {
     expect(text).toContain("Backward references (Crossref)");
     expect(text).toContain("Forward citations (OpenAlex)");
     expect(text).toContain("### 1. A DOI-bearing reference");
-    expect(text).toContain("### 1. Fast and accurate incremental feedback for students' software tests");
+    expect(text).toContain(
+      "### 1. Fast and accurate incremental feedback for students' software tests",
+    );
     expect(text).toContain("URL: https://doi.org/10.1109/VACE.2017.3");
   });
 
@@ -212,7 +235,7 @@ describe("snowball tool", () => {
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("10.1234/nope");
     expect(result.content[0].text).toContain("404");
-    expect(result.structuredContent).toBeUndefined();
+    expect(result.structuredContent!).toBeUndefined();
   });
 
   it("accepts a prefixed DOI and sends configured provider credentials", async () => {
@@ -223,7 +246,9 @@ describe("snowball tool", () => {
     await snowballTool.execute("call-1", { id: `https://doi.org/${DOI}` });
 
     const urls = fetchMock.mock.calls.map((call) => new URL(String(call[0])));
-    expect(urls[0].origin + urls[0].pathname).toBe(`https://api.crossref.org/works/${encodeURIComponent(DOI)}`);
+    expect(urls[0].origin + urls[0].pathname).toBe(
+      `https://api.crossref.org/works/${encodeURIComponent(DOI)}`,
+    );
     expect(urls[0].searchParams.get("mailto")).toBe("research@example.org");
     expect(urls[1].searchParams.get("api_key")).toBe("oa-test-key");
     expect(urls[2].searchParams.get("api_key")).toBe("oa-test-key");
@@ -234,10 +259,10 @@ describe("snowball tool", () => {
 
     const result = await snowballTool.execute("call-1", { id: DOI, numResults: 1 });
 
-    expect(result.structuredContent.references).toHaveLength(1);
-    expect(result.structuredContent.citations).toHaveLength(1);
+    expect(result.structuredContent!.references).toHaveLength(1);
+    expect(result.structuredContent!.citations).toHaveLength(1);
     expect(new URL(String(fetchMock.mock.calls[2][0])).searchParams.get("per_page")).toBe("1");
-    expect(Value.Check(snowballTool.outputSchema, result.structuredContent)).toBe(true);
+    expect(Value.Check(snowballTool.outputSchema, result.structuredContent!)).toBe(true);
   });
 
   it("collects OpenAlex failures in errors without throwing", async () => {
@@ -246,17 +271,21 @@ describe("snowball tool", () => {
     const result = await snowballTool.execute("call-1", { id: DOI });
 
     expect(result.isError).toBe(false);
-    expect(result.structuredContent.errors).toEqual([{ provider: "openalex", message: "OpenAlex offline" }]);
-    expect(result.structuredContent.citations).toEqual([]);
-    expect(result.structuredContent.references).toHaveLength(3);
-    expect(Value.Check(snowballTool.outputSchema, result.structuredContent)).toBe(true);
+    expect(result.structuredContent!.errors).toEqual([
+      { provider: "openalex", message: "OpenAlex offline" },
+    ]);
+    expect(result.structuredContent!.citations).toEqual([]);
+    expect(result.structuredContent!.references).toHaveLength(3);
+    expect(Value.Check(snowballTool.outputSchema, result.structuredContent!)).toBe(true);
     expect(result.content[0].text).toContain("Error: [openalex] OpenAlex offline");
     vi.unstubAllGlobals();
 
     stubFetch({ openalexCitations: () => ({ status: 503 }) });
     const httpFailure = await snowballTool.execute("call-2", { id: DOI });
-    expect(httpFailure.structuredContent.errors).toEqual([{ provider: "openalex", message: "OpenAlex 503" }]);
-    expect(httpFailure.structuredContent.references).toHaveLength(3);
+    expect(httpFailure.structuredContent!.errors).toEqual([
+      { provider: "openalex", message: "OpenAlex 503" },
+    ]);
+    expect(httpFailure.structuredContent!.references).toHaveLength(3);
   });
 
   it("is registered by the extension", () => {

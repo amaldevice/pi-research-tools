@@ -14,6 +14,7 @@ export function renderErrors(errors: ProviderError[]): string[] {
 export function fail(message: string) {
   return {
     content: [{ type: "text" as const, text: message }],
+    structuredContent: undefined,
     isError: true as const,
     details: {},
   };

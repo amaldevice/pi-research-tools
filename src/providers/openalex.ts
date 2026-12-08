@@ -5,11 +5,12 @@ import { PROVIDER_TIMEOUT_MS } from "./timeouts.js";
 // OpenAlex API — free, keyless (api_key when OPENALEX_API_KEY is set)
 // Docs: https://docs.openalex.org/
 const OPENALEX_API = "https://api.openalex.org/works";
-const SELECT = "id,title,doi,publication_year,cited_by_count,authorships,abstract_inverted_index,primary_location,open_access";
+const SELECT =
+  "id,title,doi,publication_year,cited_by_count,authorships,abstract_inverted_index,primary_location,open_access";
 
 export async function openalexSearch(
   query: string,
-  opts: { numResults?: number; signal?: AbortSignal }
+  opts: { numResults?: number; signal?: AbortSignal },
 ): Promise<Paper[]> {
   const url = new URL(OPENALEX_API);
   url.searchParams.set("search", query);
@@ -77,5 +78,3 @@ export function reconstructAbstract(inverted?: Record<string, number[]>): string
   pairs.sort((a, b) => a[0] - b[0]);
   return pairs.map(([, word]) => word).join(" ");
 }
-
-

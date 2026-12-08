@@ -32,44 +32,89 @@ export type AcademicProvider =
 
 /** Ordered by merge priority (ADR 0002); see FANOUT_PROVIDERS for call order. */
 export const PROVIDERS: readonly ProviderDefinition[] = [
-  { name: "crossref", priority: 0, timeoutMs: 6000, search: (q, n, opts) => crossrefSearch(q, { numResults: n, signal: opts?.signal }) },
-  { name: "openalex", priority: 1, timeoutMs: 6000, search: (q, n, opts) => openalexSearch(q, { numResults: n, signal: opts?.signal }) },
-  { name: "semantic-scholar", priority: 2, timeoutMs: 6000, search: (q, n, opts) => semanticScholarSearch(q, { numResults: n, signal: opts?.signal }) },
-  { name: "arxiv", priority: 3, timeoutMs: 6000, search: (q, n, opts) => arxivSearch(q, { numResults: n, signal: opts?.signal }) },
-  { name: "ieee", priority: 4, timeoutMs: 2500, search: (q, n, opts) => ieeeSearch(q, { numResults: n, signal: opts?.signal }) },
-  { name: "garuda", priority: 5, timeoutMs: 2500, search: (q, n, opts) => garudaSearch(q, { numResults: n, signal: opts?.signal }) },
+  {
+    name: "crossref",
+    priority: 0,
+    timeoutMs: 6000,
+    search: (q, n, opts) => crossrefSearch(q, { numResults: n, signal: opts?.signal }),
+  },
+  {
+    name: "openalex",
+    priority: 1,
+    timeoutMs: 6000,
+    search: (q, n, opts) => openalexSearch(q, { numResults: n, signal: opts?.signal }),
+  },
+  {
+    name: "semantic-scholar",
+    priority: 2,
+    timeoutMs: 6000,
+    search: (q, n, opts) => semanticScholarSearch(q, { numResults: n, signal: opts?.signal }),
+  },
+  {
+    name: "arxiv",
+    priority: 3,
+    timeoutMs: 6000,
+    search: (q, n, opts) => arxivSearch(q, { numResults: n, signal: opts?.signal }),
+  },
+  {
+    name: "ieee",
+    priority: 4,
+    timeoutMs: 2500,
+    search: (q, n, opts) => ieeeSearch(q, { numResults: n, signal: opts?.signal }),
+  },
+  {
+    name: "garuda",
+    priority: 5,
+    timeoutMs: 2500,
+    search: (q, n, opts) => garudaSearch(q, { numResults: n, signal: opts?.signal }),
+  },
 ];
 
 const BY_NAME = new Map<string, ProviderDefinition>(PROVIDERS.map((entry) => [entry.name, entry]));
 
 /** Tool parameter order, kept stable for downstream scripts. */
 export const ACADEMIC_PROVIDERS = [
-  "arxiv", "semantic-scholar", "openalex", "garuda", "ieee", "crossref",
+  "arxiv",
+  "semantic-scholar",
+  "openalex",
+  "garuda",
+  "ieee",
+  "crossref",
 ] as const;
 
 /** Fan-out order; also the order of providers/errors in a search payload. */
 export const FANOUT_PROVIDERS = [
-  "crossref", "openalex", "semantic-scholar", "arxiv", "garuda", "ieee",
+  "crossref",
+  "openalex",
+  "semantic-scholar",
+  "arxiv",
+  "garuda",
+  "ieee",
 ] as const;
 
 /** Stable output order for the manual smoke check. */
 export const SMOKE_PROVIDERS = [
-  "arxiv", "semantic-scholar", "openalex", "crossref", "garuda", "ieee",
+  "arxiv",
+  "semantic-scholar",
+  "openalex",
+  "crossref",
+  "garuda",
+  "ieee",
 ] as const;
 
 export const PROVIDER_PRIORITY: Record<string, number> = Object.fromEntries(
-  PROVIDERS.map((entry) => [entry.name, entry.priority])
+  PROVIDERS.map((entry) => [entry.name, entry.priority]),
 );
 
 export const PROVIDER_TIMEOUT_MS = Object.fromEntries(
-  PROVIDERS.map((entry) => [entry.name, entry.timeoutMs])
+  PROVIDERS.map((entry) => [entry.name, entry.timeoutMs]),
 ) as Record<AcademicProvider, number>;
 
 export function callProvider(
   name: AcademicProvider,
   query: string,
   numResults?: number,
-  opts?: ProviderSearchOptions
+  opts?: ProviderSearchOptions,
 ): Promise<Paper[]> {
   const provider = BY_NAME.get(name);
   if (!provider) throw new Error(`${name} is not wired into the fan-out yet`);

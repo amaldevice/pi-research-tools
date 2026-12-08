@@ -42,7 +42,7 @@ export function parseAlphaXivPapers(data: unknown): Paper[] {
 
 export async function alphaxivSearch(
   query: string,
-  opts: { mode?: AlphaSearchMode } = {}
+  opts: { mode?: AlphaSearchMode } = {},
 ): Promise<Paper[]> {
   const url = new URL(ALPHAXIV_SEARCH_URL);
   url.searchParams.set("q", query);

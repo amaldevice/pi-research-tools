@@ -121,7 +121,7 @@ export async function arxivFetch(url: string, init: RequestInit): Promise<Respon
 
 export async function arxivSearch(
   query: string,
-  opts: { numResults?: number; signal?: AbortSignal }
+  opts: { numResults?: number; signal?: AbortSignal },
 ): Promise<Paper[]> {
   const url = new URL(ARXIV_API);
   url.searchParams.set("search_query", `all:${query}`);
@@ -155,11 +155,14 @@ export function parseArxivXml(xml: string, limit = 5): Paper[] {
     const abstract = clean(extractTag(entry, "summary") ?? "") || undefined;
     const published = extractTag(entry, "published");
     const year = published ? Number(published.slice(0, 4)) : undefined;
-    const authors = (entry.split("<author>").slice(1)
+    const authors = entry
+      .split("<author>")
+      .slice(1)
       .map((block) => clean(block.match(/<name[^>]*>([^<]+)<\/name>/)?.[1] ?? ""))
-      .filter(Boolean));
-    const pdfUrl = entry.match(/<link[^>]+title="pdf"[^>]+href="([^"]+)"/)?.[1]
-      ?? entry.match(/<link[^>]+href="([^"]+)"[^>]+title="pdf"/)?.[1];
+      .filter(Boolean);
+    const pdfUrl =
+      entry.match(/<link[^>]+title="pdf"[^>]+href="([^"]+)"/)?.[1] ??
+      entry.match(/<link[^>]+href="([^"]+)"[^>]+title="pdf"/)?.[1];
 
     papers.push({
       title,
@@ -180,7 +183,10 @@ export function parseArxivXml(xml: string, limit = 5): Paper[] {
 function bareArxivId(id: string): string | undefined {
   // Keep legacy archive categories: /abs/cs/0701001v2 -> cs/0701001.
   const path = id.match(/\/(?:abs|pdf|html)\/(.+)$/i)?.[1] ?? id;
-  const bare = path.split("?")[0].replace(/\.pdf$/i, "").replace(/v\d+$/i, "");
+  const bare = path
+    .split("?")[0]
+    .replace(/\.pdf$/i, "")
+    .replace(/v\d+$/i, "");
   return bare || undefined;
 }
 

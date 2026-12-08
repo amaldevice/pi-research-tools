@@ -9,7 +9,7 @@ const FIELDS = "title,abstract,url,year,venue,authors,externalIds,openAccessPdf,
 
 export async function semanticScholarSearch(
   query: string,
-  opts: { numResults?: number; signal?: AbortSignal }
+  opts: { numResults?: number; signal?: AbortSignal },
 ): Promise<Paper[]> {
   const url = new URL(S2_API);
   url.searchParams.set("query", query);
@@ -49,7 +49,8 @@ export function parseSemanticScholarResponse(data: any, limit = 5): Paper[] {
     const venue = clean(item.venue ?? "") || undefined;
     const year = item.year;
     const pdfUrl = clean(item.openAccessPdf?.url ?? "") || undefined;
-    const pageUrl = clean(item.url ?? "") ||
+    const pageUrl =
+      clean(item.url ?? "") ||
       (item.paperId ? `https://www.semanticscholar.org/paper/${item.paperId}` : "");
 
     // Deliberately no citationCount: OpenAlex is the single citation-count authority.
@@ -74,5 +75,3 @@ function bareArxivId(raw?: string): string | undefined {
   if (!raw) return undefined;
   return clean(raw).replace(/v\d+$/, "") || undefined;
 }
-
-

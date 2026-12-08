@@ -87,9 +87,6 @@ describe("provider timeout cancellation (issue #28)", () => {
           throw new Error("unreachable");
         }
         return jsonResponse({ message: { items: [] } });
-      } catch (error) {
-        // First attempt surfaces as a fetch abort; let withBudget map it to timeout.
-        throw error;
       } finally {
         active -= 1;
       }
@@ -186,7 +183,7 @@ describe("provider timeout cancellation (issue #28)", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(runProvider("crossref", "rag", 5, { signal: caller.signal })).rejects.toThrow(
-      "caller went away"
+      "caller went away",
     );
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -210,7 +207,7 @@ describe("provider timeout cancellation (issue #28)", () => {
       .execute("call-1", { query: "rag", provider: "crossref" }, caller.signal)
       .then(
         () => undefined,
-        (error) => error as Error
+        (error) => error as Error,
       );
 
     await vi.advanceTimersByTimeAsync(1);
@@ -220,6 +217,6 @@ describe("provider timeout cancellation (issue #28)", () => {
 
     const error = await outcome;
     expect(error).toBeInstanceOf(Error);
-    expect(error.message).toContain("caller went away");
+    expect((error as Error).message).toContain("caller went away");
   });
 });

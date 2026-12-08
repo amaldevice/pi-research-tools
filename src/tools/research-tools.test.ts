@@ -50,7 +50,7 @@ describe("readWebAccessToolNames", () => {
           fetchContent: "read_url",
           getSearchContent: "read_results",
         },
-      })
+      }),
     );
 
     expect(readWebAccessToolNames(path)).toEqual({
@@ -100,11 +100,11 @@ describe("readWebAccessToolNames with env overrides", () => {
     mkdirSync(join(xdgDir, "pi"), { recursive: true });
     writeFileSync(
       join(agentDir, "web-search.json"),
-      JSON.stringify({ toolNames: { webSearch: "agent_web" } })
+      JSON.stringify({ toolNames: { webSearch: "agent_web" } }),
     );
     writeFileSync(
       join(xdgDir, "pi", "web-search.json"),
-      JSON.stringify({ toolNames: { webSearch: "xdg_web" } })
+      JSON.stringify({ toolNames: { webSearch: "xdg_web" } }),
     );
     vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
     vi.stubEnv("XDG_CONFIG_HOME", xdgDir);
@@ -119,7 +119,7 @@ describe("readWebAccessToolNames with env overrides", () => {
     mkdirSync(join(xdgDir, "pi"), { recursive: true });
     writeFileSync(
       join(xdgDir, "pi", "web-search.json"),
-      JSON.stringify({ toolNames: { fetchContent: "xdg_fetch" } })
+      JSON.stringify({ toolNames: { fetchContent: "xdg_fetch" } }),
     );
     vi.stubEnv("XDG_CONFIG_HOME", xdgDir);
 
@@ -160,7 +160,7 @@ describe("hiddenToolNames", () => {
         "verify_source",
         "read_url",
         "read_results",
-      ].sort()
+      ].sort(),
     );
   });
 });
@@ -175,7 +175,7 @@ describe("research_tools pointer loadout hook", () => {
         fetchContent: "read_url",
         getSearchContent: "read_results",
       },
-    })
+    }),
   );
 
   const declared = [
@@ -190,13 +190,16 @@ describe("research_tools pointer loadout hook", () => {
     const result = researchToolsPointer.prepareLoadout({ declared }, configPath);
 
     expect(result?.hiddenDeclarations.sort()).toEqual(
-      ["academic_search", "paper_detail", "search_the_web", "read_results"].sort()
+      ["academic_search", "paper_detail", "search_the_web", "read_results"].sort(),
     );
   });
 
   it("returns undefined when no declared tool is hidden", () => {
     expect(
-      researchToolsPointer.prepareLoadout({ declared: [{ name: "read" }, { name: "bash" }] }, configPath)
+      researchToolsPointer.prepareLoadout(
+        { declared: [{ name: "read" }, { name: "bash" }] },
+        configPath,
+      ),
     ).toBeUndefined();
   });
 });
@@ -210,14 +213,16 @@ describe("research_tools pointer", () => {
 
   it("lists only hidden tools that are actually registered", async () => {
     const ctx = {
-      tools: [
-        { name: "academic_search" },
-        { name: "paper_detail" },
-        { name: "unrelated_tool" },
-      ],
+      tools: [{ name: "academic_search" }, { name: "paper_detail" }, { name: "unrelated_tool" }],
     };
 
-    const result = await researchToolsPointer.execute("call-1", {}, undefined, undefined, ctx as never);
+    const result = await researchToolsPointer.execute(
+      "call-1",
+      {},
+      undefined,
+      undefined,
+      ctx as never,
+    );
 
     expect(result.content).toEqual([
       {
@@ -233,15 +238,14 @@ describe("research_tools pointer", () => {
   });
 
   it("reports when no hidden tool is registered", async () => {
-    const result = await researchToolsPointer.execute(
-      "call-2",
-      {},
-      undefined,
-      undefined,
-      { tools: [{ name: "read" }] } as never
-    );
+    const result = await researchToolsPointer.execute("call-2", {}, undefined, undefined, {
+      tools: [{ name: "read" }],
+    } as never);
 
-    expect(result.content[0].text).toContain("(none registered)");
+    expect(result.content[0]).toMatchObject({
+      type: "text",
+      text: expect.stringContaining("(none registered)"),
+    });
     expect(result.details).toEqual({ hidden: [] });
   });
 

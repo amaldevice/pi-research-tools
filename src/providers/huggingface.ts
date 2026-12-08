@@ -18,10 +18,12 @@ export function parseHfRepos(data: unknown, type: HfRepoType, limit: number): Hf
       ? item.tags.filter((tag): tag is string => typeof tag === "string")
       : [];
     const license = tags.find((tag) => tag.startsWith("license:"))?.slice("license:".length);
-    const baseModel = tags.find((tag) => tag.startsWith("base_model:"))?.slice("base_model:".length);
+    const baseModel = tags
+      .find((tag) => tag.startsWith("base_model:"))
+      ?.slice("base_model:".length);
 
     return {
-      id: String(item.id ?? ""),
+      id: typeof item.id === "string" ? item.id : "",
       type,
       ...(typeof item.downloads === "number" ? { downloads: item.downloads } : {}),
       ...(typeof item.likes === "number" ? { likes: item.likes } : {}),
@@ -39,7 +41,7 @@ export function parseHfRepos(data: unknown, type: HfRepoType, limit: number): Hf
 export async function hfSearch(
   query: string,
   type: HfSearchType,
-  numResults: number
+  numResults: number,
 ): Promise<{ results: HfRepo[]; errors: ProviderError[] }> {
   const requested: HfRepoType[] = type === "all" ? ["model", "dataset", "space"] : [type];
   const results: HfRepo[] = [];

@@ -13,7 +13,8 @@ const DOI = /^10\.\d{4,9}\/\S+$/i;
 const ARXIV_MODERN = /^\d{4}\.\d{4,5}$/;
 const ARXIV_LEGACY = /^[a-z][a-z-]*(?:\.[a-z]{2})?\/\d{7}$/i;
 const ARXIV_URL = /^https?:\/\/(?:www\.)?(?:export\.)?arxiv\.org\/(?:abs|pdf|html)\/(.+)$/i;
-const GARUDA_URL = /^https?:\/\/(?:www\.)?garuda\.(?:kemdiktisaintek|ristekdikti)\.go\.id\/documents\/detail\/(\d+)/i;
+const GARUDA_URL =
+  /^https?:\/\/(?:www\.)?garuda\.(?:kemdiktisaintek|ristekdikti)\.go\.id\/documents\/detail\/(\d+)/i;
 
 function unknown(input: string): Identifier {
   return {

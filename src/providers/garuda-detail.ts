@@ -1,7 +1,12 @@
 const GARUDA_BASE = "https://garuda.kemdiktisaintek.go.id";
 
 function stripTags(html: string): string {
-  return html.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ");
+  return html
+    .replace(/<[^>]+>/g, "")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&nbsp;/g, " ");
 }
 
 export interface GarudaDetail {
@@ -60,21 +65,29 @@ export function parseGarudaDetail(html: string, detailUrl: string): GarudaDetail
   if (!display) return empty();
   const block = display[0];
 
-  const xmps = [...block.matchAll(/<xmp(?:[^>]*)>([\s\S]*?)<\/xmp>/gi)].map((m) => stripTags(m[1]).trim());
+  const xmps = [...block.matchAll(/<xmp(?:[^>]*)>([\s\S]*?)<\/xmp>/gi)].map((m) =>
+    stripTags(m[1]).trim(),
+  );
   const journalShort = xmps[0] ?? "";
   const journalVolume = xmps[1] ?? "";
 
-  const titleMatch = block.match(/<h3[^>]*class="[^"]*header[^"]*"[^>]*>\s*<xmp>([\s\S]*?)<\/xmp>/i);
+  const titleMatch = block.match(
+    /<h3[^>]*class="[^"]*header[^"]*"[^>]*>\s*<xmp>([\s\S]*?)<\/xmp>/i,
+  );
   const title = titleMatch ? stripTags(titleMatch[1]).trim() : "";
 
-  const authors = [...block.matchAll(/<a[^>]*href="[^"]*\/author\/view\/[^"]*"[^>]*>\s*<xmp>([\s\S]*?)<\/xmp>/gi)]
+  const authors = [
+    ...block.matchAll(/<a[^>]*href="[^"]*\/author\/view\/[^"]*"[^>]*>\s*<xmp>([\s\S]*?)<\/xmp>/gi),
+  ]
     .map((m) => stripTags(m[1]).trim())
     .filter(Boolean);
 
   const dateMatch = block.match(/Publish Date\s*(?:<br\s*\/?>)?\s*([^<]+)/i);
   const publishDate = dateMatch ? stripTags(dateMatch[1]).trim() : "";
 
-  const absMatch = block.match(/<xmp[^>]*class="[^"]*abstract-article[^"]*"[^>]*>([\s\S]*?)<\/xmp>/i);
+  const absMatch = block.match(
+    /<xmp[^>]*class="[^"]*abstract-article[^"]*"[^>]*>([\s\S]*?)<\/xmp>/i,
+  );
   const abstract = absMatch ? stripTags(absMatch[1]).trim() : "";
 
   let downloadOriginal = "";
@@ -93,8 +106,11 @@ export function parseGarudaDetail(html: string, detailUrl: string): GarudaDetail
   }
 
   const journal = `${journalShort} ${journalVolume}`.trim();
-  const authorText = authors.length ? authors.slice(0, 5).join(", ") + (authors.length > 5 ? ", et al." : "") : "Unknown author";
-  const citation = `${authorText}. ${title || "Untitled"}. ${journal || "Unknown journal"}.` +
+  const authorText = authors.length
+    ? authors.slice(0, 5).join(", ") + (authors.length > 5 ? ", et al." : "")
+    : "Unknown author";
+  const citation =
+    `${authorText}. ${title || "Untitled"}. ${journal || "Unknown journal"}.` +
     (doi ? ` DOI: ${doi}.` : detailUrl ? ` ${detailUrl}` : "");
 
   return {

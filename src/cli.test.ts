@@ -73,7 +73,10 @@ describe("subcommand parsing", () => {
 
   it("search parses --num-results and --provider", async () => {
     const search = fakeTool();
-    await runCli(["search", "rag", "--num-results", "7", "--provider", "arxiv"], toolsWith({ search }));
+    await runCli(
+      ["search", "rag", "--num-results", "7", "--provider", "arxiv"],
+      toolsWith({ search }),
+    );
 
     expect(captured(search)).toEqual({ query: "rag", numResults: 7, provider: "arxiv" });
   });
@@ -94,7 +97,10 @@ describe("subcommand parsing", () => {
 
   it("snowball parses --direction and --num-results", async () => {
     const snowball = fakeTool();
-    await runCli(["snowball", "10.1234/abc", "--direction", "forward", "--num-results", "3"], toolsWith({ snowball }));
+    await runCli(
+      ["snowball", "10.1234/abc", "--direction", "forward", "--num-results", "3"],
+      toolsWith({ snowball }),
+    );
 
     expect(captured(snowball)).toEqual({ id: "10.1234/abc", direction: "forward", numResults: 3 });
   });
@@ -194,8 +200,16 @@ describe("input errors", () => {
     { name: "missing required positional", argv: ["search"], message: /query/ },
     { name: "missing required --format", argv: ["cite", "10.1/x"], message: /--format/ },
     { name: "invalid enum", argv: ["search", "rag", "--provider", "nope"], message: /provider/ },
-    { name: "invalid number", argv: ["search", "rag", "--num-results", "abc"], message: /num-results/ },
-    { name: "missing flag value", argv: ["search", "rag", "--num-results"], message: /num-results/ },
+    {
+      name: "invalid number",
+      argv: ["search", "rag", "--num-results", "abc"],
+      message: /num-results/,
+    },
+    {
+      name: "missing flag value",
+      argv: ["search", "rag", "--num-results"],
+      message: /num-results/,
+    },
     { name: "extra positional", argv: ["search", "rag", "extra"], message: /extra/ },
   ];
 
@@ -231,10 +245,13 @@ describe("inherited object-property names", () => {
 
 describe("download failures", () => {
   it("a failed download has empty stdout, an error on stderr, and exit 1", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 404 })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("", { status: 404 })),
+    );
     const out = await runCli(
       ["download", "2301.12345"],
-      toolsWith({ download: downloadPaperTool as unknown as ToolMap["download"] })
+      toolsWith({ download: downloadPaperTool as unknown as ToolMap["download"] }),
     );
 
     expect(out.stdout).toBe("");
@@ -243,7 +260,9 @@ describe("download failures", () => {
   });
 
   it("a successful download prints the destination path to stdout and exits 0", async () => {
-    const download = fakeTool({ content: [{ type: "text", text: "Downloaded to: /tmp/arxiv/2301.12345.pdf" }] });
+    const download = fakeTool({
+      content: [{ type: "text", text: "Downloaded to: /tmp/arxiv/2301.12345.pdf" }],
+    });
     const out = await runCli(["download", "2301.12345"], toolsWith({ download }));
 
     expect(out.stdout).toBe("Downloaded to: /tmp/arxiv/2301.12345.pdf\n");

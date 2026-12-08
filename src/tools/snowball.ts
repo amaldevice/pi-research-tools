@@ -27,7 +27,7 @@ function renderSnowball(
   errors: ProviderError[],
   direction: Direction,
   withDoi: number,
-  totalReferences: number
+  totalReferences: number,
 ): string {
   const lines: string[] = [`Seed: ${seed.title}`];
 
@@ -49,9 +49,10 @@ function crossrefReferenceToPaper(entry: any): Paper {
   const author = entry?.author;
   const authors: string[] = Array.isArray(author)
     ? author
-        .map((a: any) =>
-          clean([firstText(a?.given), firstText(a?.family)].filter(Boolean).join(" ")) ||
-          clean(firstText(a?.name))
+        .map(
+          (a: any) =>
+            clean([firstText(a?.given), firstText(a?.family)].filter(Boolean).join(" ")) ||
+            clean(firstText(a?.name)),
         )
         .filter(Boolean)
     : [clean(firstText(author))].filter(Boolean);
@@ -60,7 +61,7 @@ function crossrefReferenceToPaper(entry: any): Paper {
       firstText(entry?.["article-title"]) ||
         firstText(entry?.title) ||
         firstText(entry?.["volume-title"]) ||
-        firstText(entry?.unstructured)
+        firstText(entry?.unstructured),
     ) || "(untitled reference)";
   const venue = clean(firstText(entry?.["journal-title"]) || firstText(entry?.["container-title"]));
   const yearRaw = entry?.year;
@@ -107,7 +108,7 @@ export const snowballTool = {
   parameters: Type.Object({
     id: Type.String({ description: "Seed DOI, bare or as a https://doi.org/ / doi: URL" }),
     direction: Type.Optional(
-      StringEnum(["backward", "forward", "both"] as const, { description: "Default 'both'." })
+      StringEnum(["backward", "forward", "both"] as const, { description: "Default 'both'." }),
     ),
     numResults: Type.Optional(Type.Number({ description: "Per direction. Default 10." })),
   }),
@@ -119,7 +120,7 @@ export const snowballTool = {
   }),
   async execute(
     _toolCallId: string,
-    params: { id: string; direction?: Direction; numResults?: number }
+    params: { id: string; direction?: Direction; numResults?: number },
   ) {
     const doi = doiFromInput(params.id);
     if (!doi) return fail(`Error: could not resolve seed '${params.id}': no DOI found`);
@@ -139,7 +140,7 @@ export const snowballTool = {
         signal: AbortSignal.timeout(6000),
       });
       if (!res.ok) throw new Error(`Crossref ${res.status}`);
-      work = (await res.json())?.message;
+      work = ((await res.json()) as { message?: any })?.message;
       if (!work) throw new Error("Crossref returned no work");
     } catch (error) {
       return fail(`Error: could not resolve seed '${params.id}': ${messageOf(error)}`);
@@ -154,7 +155,9 @@ export const snowballTool = {
         ? []
         : rawReferences.slice(0, numResults).map(crossrefReferenceToPaper);
     // Count the whole Crossref list, not just the numResults slice, so paging cannot hide the gap.
-    const withDoi = rawReferences.filter((entry) => Boolean(doiFromInput(firstText(entry?.DOI)))).length;
+    const withDoi = rawReferences.filter((entry) =>
+      Boolean(doiFromInput(firstText(entry?.DOI))),
+    ).length;
 
     // Forward edge needs the OpenAlex work id for this DOI, then the cites: filter.
     let citations: Paper[] = [];
@@ -169,7 +172,7 @@ export const snowballTool = {
           signal: AbortSignal.timeout(6000),
         });
         if (!res.ok) throw new Error(`OpenAlex ${res.status}`);
-        const id: unknown = (await res.json())?.id;
+        const id: unknown = ((await res.json()) as { id?: unknown })?.id;
         if (typeof id !== "string") throw new Error(`OpenAlex has no work id for ${doi}`);
 
         const citeUrl = new URL("https://api.openalex.org/works");
@@ -191,7 +194,15 @@ export const snowballTool = {
       content: [
         {
           type: "text" as const,
-          text: renderSnowball(seed, references, citations, errors, direction, withDoi, rawReferences.length),
+          text: renderSnowball(
+            seed,
+            references,
+            citations,
+            errors,
+            direction,
+            withDoi,
+            rawReferences.length,
+          ),
         },
       ],
       structuredContent: { seed, references, citations, errors },

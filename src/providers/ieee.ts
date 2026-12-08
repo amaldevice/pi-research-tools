@@ -8,7 +8,7 @@ const IEEE_SEARCH_URL = "https://ieeexplore.ieee.org/rest/search";
 
 export async function ieeeSearch(
   query: string,
-  opts: { numResults?: number; startYear?: number; endYear?: number; signal?: AbortSignal }
+  opts: { numResults?: number; startYear?: number; endYear?: number; signal?: AbortSignal },
 ): Promise<Paper[]> {
   const payload: Record<string, unknown> = {
     newsearch: true,
@@ -77,5 +77,3 @@ export function parseIeeeResponse(data: any, limit = 5): Paper[] {
 
   return papers;
 }
-
-

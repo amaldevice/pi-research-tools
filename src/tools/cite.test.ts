@@ -35,14 +35,17 @@ afterEach(() => {
 describe("cite tool", () => {
   it.each(acceptByFormat)("negotiates %s through content negotiation", async (format, accept) => {
     const citation = citationByFormat[format];
-    const fetchMock = vi.fn(async () => new Response(citation, { status: 200 }));
+    const fetchMock = vi.fn(
+      async (_input: string | URL | Request, _init?: RequestInit) =>
+        new Response(citation, { status: 200 }),
+    );
     vi.stubGlobal("fetch", fetchMock);
 
     const result = await citeTool.execute("call-1", { id: "10.1145/3368089.3409742", format });
 
     expect(fetchMock).toHaveBeenCalledWith(
       "https://doi.org/10.1145%2F3368089.3409742",
-      expect.objectContaining({ headers: { Accept: accept } })
+      expect.objectContaining({ headers: { Accept: accept } }),
     );
     expect(fetchMock.mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal);
     expect(result.content).toEqual([{ type: "text", text: citation }]);
@@ -62,10 +65,14 @@ describe("cite tool", () => {
 
       expect(fetchMock).toHaveBeenCalledWith(
         "https://doi.org/10.5281%2Fzenodo.7667476",
-        expect.objectContaining({ headers: { Accept: "application/x-bibtex" } })
+        expect.objectContaining({ headers: { Accept: "application/x-bibtex" } }),
       );
-      expect(result.structuredContent).toEqual({ id, format: "bibtex", citation: citationByFormat.bibtex });
-    }
+      expect(result.structuredContent).toEqual({
+        id,
+        format: "bibtex",
+        citation: citationByFormat.bibtex,
+      });
+    },
   );
 
   it("fails with a clear message when the DOI cannot be resolved", async () => {
@@ -87,9 +94,9 @@ describe("cite tool", () => {
           options?.signal?.addEventListener(
             "abort",
             () => reject(new DOMException("The operation was aborted.", "TimeoutError")),
-            { once: true }
+            { once: true },
           );
-        })
+        }),
     );
     vi.stubGlobal("fetch", fetchMock);
 
@@ -107,7 +114,10 @@ describe("cite tool", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const result = await citeTool.execute("call-1", { id: "10.1145/3368089.3409742", format: "apa" });
+    const result = await citeTool.execute("call-1", {
+      id: "10.1145/3368089.3409742",
+      format: "apa",
+    });
 
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("10.1145/3368089.3409742");
@@ -123,7 +133,10 @@ describe("cite tool", () => {
     }));
     vi.stubGlobal("fetch", fetchMock);
 
-    const result = await citeTool.execute("call-1", { id: "10.1145/3368089.3409742", format: "apa" });
+    const result = await citeTool.execute("call-1", {
+      id: "10.1145/3368089.3409742",
+      format: "apa",
+    });
 
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("10.1145/3368089.3409742");

@@ -18,9 +18,21 @@
   "scripts": {
     "test": "vitest run",
     "smoke": "node --import ./scripts/register-ts.mjs src/smoke.ts",
-    "research": "node --import ./scripts/register-ts.mjs src/cli-main.ts"
+    "research": "node --import ./scripts/register-ts.mjs src/cli-main.ts",
+    "lint": "oxlint --deny-warnings src scripts bin",
+    "lint:type-aware": "oxlint --type-aware --deny-warnings src",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check",
+    "typecheck": "tsrs --noEmit",
+    "typecheck:tsc": "tsc --noEmit",
+    "check": "npm run lint && npm run lint:type-aware && npm run fmt:check && npm run typecheck && npm run typecheck:tsc && npm test"
   },
   "devDependencies": {
+    "@types/node": "26.6.11",
+    "oxfmt": "0.82.0",
+    "oxlint": "1.97.0",
+    "tsrs": "7.1.0-rc.1",
+    "typescript": "7.0.2",
     "vitest": "^5.0.0"
   }
 }

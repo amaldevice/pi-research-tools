@@ -29,8 +29,12 @@ function stubFetch(routes: Route[]) {
   return { mock, calls };
 }
 
-const LONG_ABSTRACT = ("Long OpenAlex abstract with plenty of detail about retrieval and reasoning. ").repeat(8);
-const MEDIUM_ABSTRACT = ("Semantic Scholar abstract that is shorter than the OpenAlex one but still substantial. ").repeat(6);
+const LONG_ABSTRACT =
+  "Long OpenAlex abstract with plenty of detail about retrieval and reasoning. ".repeat(8);
+const MEDIUM_ABSTRACT =
+  "Semantic Scholar abstract that is shorter than the OpenAlex one but still substantial. ".repeat(
+    6,
+  );
 
 function inverted(text: string): Record<string, number[]> {
   const index: Record<string, number[]> = {};
@@ -85,9 +89,7 @@ const openalexRoutes: Route[] = [
   [/api\.openalex\.org\/works\/https:\/\/doi\.org\//, openalexWork],
   [/api\.openalex\.org\/works\?/, { results: [openalexWork] }],
 ];
-const s2Routes: Route[] = [
-  [/api\.semanticscholar\.org\/graph\/v1\/paper\/(DOI|ARXIV):/, s2Paper],
-];
+const s2Routes: Route[] = [[/api\.semanticscholar\.org\/graph\/v1\/paper\/(DOI|ARXIV):/, s2Paper]];
 
 const garudaHtml = `
 <div class="ui segment article-display">
@@ -159,7 +161,7 @@ describe("paper_detail tool", () => {
     expect(paper.pdfUrl).toBe("https://openalex.example/full.pdf");
     expect(paper.citationCount).toBe(42);
     expect(paper.abstract).toBe(LONG_ABSTRACT);
-    expect(paper.abstract.length).toBeGreaterThan(400);
+    expect(paper.abstract).toHaveLength(LONG_ABSTRACT.length);
     expect(paper.abstractTruncated).toBeUndefined();
     expect(paper.providers).toEqual(["crossref", "openalex", "semantic-scholar"]);
     expect(result.structuredContent!.errors).toEqual([]);
@@ -190,7 +192,9 @@ describe("paper_detail tool", () => {
       [/api\.semanticscholar\.org\/graph\/v1\/paper\//, s2Other],
     ]);
 
-    const result = await paperDetailTool.execute("call-1", { id: "https://arxiv.org/abs/2005.11401v4" });
+    const result = await paperDetailTool.execute("call-1", {
+      id: "https://arxiv.org/abs/2005.11401v4",
+    });
     const paper = result.structuredContent!.paper;
 
     expect(paper.arxivId).toBe("2005.11401");
@@ -266,10 +270,13 @@ describe("paper_detail tool", () => {
       [/export\.arxiv\.org\/api\/query/, arxivXml],
       [/api\.crossref\.org\/works\/10\.5678/, crossrefByDoi],
       [/api\.openalex\.org\/works\/https:\/\/doi\.org\/10\.5678/, { results: [] }],
-      [/api\.semanticscholar\.org\/graph\/v1\/paper\//, {
-        ...s2Paper,
-        externalIds: { DOI: "10.5678/xyz", ArXiv: "2005.11401v2" },
-      }],
+      [
+        /api\.semanticscholar\.org\/graph\/v1\/paper\//,
+        {
+          ...s2Paper,
+          externalIds: { DOI: "10.5678/xyz", ArXiv: "2005.11401v2" },
+        },
+      ],
     ]);
 
     const result = await paperDetailTool.execute("call-1", { id: "2005.11401" });
@@ -293,8 +300,14 @@ describe("paper_detail tool", () => {
     expect(result.structuredContent!.paper.arxivId).toBe("2005.11402");
     expect(result.structuredContent!.errors).toEqual([
       { provider: "semantic-scholar", message: "no papers returned" },
-      { provider: "crossref", message: "no DOI in arXiv or Semantic Scholar response; skipped DOI-based lookup" },
-      { provider: "openalex", message: "no DOI in arXiv or Semantic Scholar response; skipped DOI-based lookup" },
+      {
+        provider: "crossref",
+        message: "no DOI in arXiv or Semantic Scholar response; skipped DOI-based lookup",
+      },
+      {
+        provider: "openalex",
+        message: "no DOI in arXiv or Semantic Scholar response; skipped DOI-based lookup",
+      },
     ]);
     expect(calls).toHaveLength(2);
   });

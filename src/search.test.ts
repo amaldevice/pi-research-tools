@@ -6,16 +6,41 @@ import { academicSearchTool } from "./tools/academic-search.js";
 import { AcademicSearchPayload } from "./types.js";
 import registerExtension from "./index.js";
 
-const arxivXml = readFileSync(new URL("./providers/fixtures/arxiv-search.xml", import.meta.url), "utf8");
-const crossrefJson = readFileSync(new URL("./providers/fixtures/crossref-search.json", import.meta.url), "utf8");
-const openalexJson = readFileSync(new URL("./providers/fixtures/openalex-search.json", import.meta.url), "utf8");
-const s2Json = readFileSync(new URL("./providers/fixtures/semantic-scholar-search.json", import.meta.url), "utf8");
-const garudaHtml = readFileSync(new URL("./providers/fixtures/garuda-search.html", import.meta.url), "utf8");
-const garudaChangedHtml = readFileSync(new URL("./providers/fixtures/garuda-search-changed.html", import.meta.url), "utf8");
-const garudaEmptyHtml = readFileSync(new URL("./providers/fixtures/garuda-search-empty.html", import.meta.url), "utf8");
-const ieeeJson = readFileSync(new URL("./providers/fixtures/ieee-search.json", import.meta.url), "utf8");
+const arxivXml = readFileSync(
+  new URL("./providers/fixtures/arxiv-search.xml", import.meta.url),
+  "utf8",
+);
+const crossrefJson = readFileSync(
+  new URL("./providers/fixtures/crossref-search.json", import.meta.url),
+  "utf8",
+);
+const openalexJson = readFileSync(
+  new URL("./providers/fixtures/openalex-search.json", import.meta.url),
+  "utf8",
+);
+const s2Json = readFileSync(
+  new URL("./providers/fixtures/semantic-scholar-search.json", import.meta.url),
+  "utf8",
+);
+const garudaHtml = readFileSync(
+  new URL("./providers/fixtures/garuda-search.html", import.meta.url),
+  "utf8",
+);
+const garudaChangedHtml = readFileSync(
+  new URL("./providers/fixtures/garuda-search-changed.html", import.meta.url),
+  "utf8",
+);
+const garudaEmptyHtml = readFileSync(
+  new URL("./providers/fixtures/garuda-search-empty.html", import.meta.url),
+  "utf8",
+);
+const ieeeJson = readFileSync(
+  new URL("./providers/fixtures/ieee-search.json", import.meta.url),
+  "utf8",
+);
 
-const EMPTY_ARXIV_XML = '<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom"></feed>';
+const EMPTY_ARXIV_XML =
+  '<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom"></feed>';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status });
@@ -59,9 +84,7 @@ function stubProviders(overrides: FetchOverrides = {}) {
         : Promise.resolve(new Response(garudaEmptyHtml, { status: 200 }));
     }
     if (url.includes("ieeexplore.ieee.org")) {
-      return overrides.ieee
-        ? overrides.ieee()
-        : Promise.resolve(jsonResponse({ records: [] }));
+      return overrides.ieee ? overrides.ieee() : Promise.resolve(jsonResponse({ records: [] }));
     }
     throw new Error(`Unexpected fetch: ${url}`);
   });
@@ -97,7 +120,9 @@ describe("academic_search tool", () => {
       { provider: "ieee", message: "no papers returned" },
     ]);
     expect(payload.results.length).toBeGreaterThan(0);
-    expect(result.content[0].text).toContain("### 1. Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks");
+    expect(result.content[0].text).toContain(
+      "### 1. Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+    );
     expect(result.content[0].text).toContain("URL: https://doi.org/10.48550/arXiv.2005.11401");
     expect(result.isError).toBe(false);
   });
@@ -145,7 +170,7 @@ describe("academic_search tool", () => {
 
     const result = await academicSearchTool.execute("call-1", { query: "rag", numResults: 20 });
     const rag = result.structuredContent.results.find(
-      (paper) => paper.doi === "10.48550/arXiv.2005.11401"
+      (paper) => paper.doi === "10.48550/arXiv.2005.11401",
     )!;
 
     expect(rag.abstract?.startsWith("LONG ARXIV ABSTRACT:")).toBe(true);
@@ -162,8 +187,9 @@ describe("academic_search tool", () => {
       numResults: 20,
     });
 
-    expect(payload.results.find((paper) => paper.title === "Third Crossref Work")?.abstract)
-      .toBe("HTML abstract with bold text & entities.");
+    expect(payload.results.find((paper) => paper.title === "Third Crossref Work")?.abstract).toBe(
+      "HTML abstract with bold text & entities.",
+    );
   });
 
   it("renders at most ten papers even when the payload carries more", async () => {
@@ -211,14 +237,20 @@ describe("academic_search tool", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(result.structuredContent.providers).toEqual(["arxiv"]);
     expect(Value.Check(AcademicSearchPayload, result.structuredContent)).toBe(true);
-    expect(result.content[0].text).toContain("### 1. Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks (arXiv)");
+    expect(result.content[0].text).toContain(
+      "### 1. Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks (arXiv)",
+    );
   });
 
   it("sends CROSSREF_MAILTO to the Crossref polite pool when configured", async () => {
     vi.stubEnv("CROSSREF_MAILTO", "researcher@example.org");
     const fetchMock = stubProviders();
 
-    await academicSearchTool.execute("call-1", { query: "rag", numResults: 5, provider: "crossref" });
+    await academicSearchTool.execute("call-1", {
+      query: "rag",
+      numResults: 5,
+      provider: "crossref",
+    });
 
     const crossrefUrl = new URL(String(fetchMock.mock.calls[0][0]));
     expect(crossrefUrl.searchParams.get("mailto")).toBe("researcher@example.org");
@@ -245,9 +277,11 @@ describe("academic_search tool", () => {
     expect(Value.Check(AcademicSearchPayload, result.structuredContent)).toBe(true);
     expect(result.structuredContent.providers).toEqual(["openalex"]);
     const rag = result.structuredContent.results.find(
-      (paper) => paper.doi === "10.48550/arXiv.2005.11401"
+      (paper) => paper.doi === "10.48550/arXiv.2005.11401",
     )!;
-    expect(rag.abstract).toBe("OpenAlex reconstructed abstract; citationCount comes from OpenAlex alone.");
+    expect(rag.abstract).toBe(
+      "OpenAlex reconstructed abstract; citationCount comes from OpenAlex alone.",
+    );
     expect(rag.url).toBe("https://doi.org/10.48550/arXiv.2005.11401");
     expect(rag.title).toBe("Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks");
     expect(rag.authors).toEqual(["Patrick Lewis", "Ethan Perez", "Aleksandra Piktus"]);
@@ -263,7 +297,11 @@ describe("academic_search tool", () => {
     vi.stubEnv("OPENALEX_API_KEY", "test-openalex-key");
     const fetchMock = stubProviders();
 
-    await academicSearchTool.execute("call-1", { query: "rag", numResults: 5, provider: "openalex" });
+    await academicSearchTool.execute("call-1", {
+      query: "rag",
+      numResults: 5,
+      provider: "openalex",
+    });
 
     const url = new URL(String(fetchMock.mock.calls[0][0]));
     expect(url.searchParams.get("api_key")).toBe("test-openalex-key");
@@ -293,13 +331,13 @@ describe("academic_search tool", () => {
     expect(rag.providers).toEqual(["semantic-scholar"]);
 
     const noDoi = result.structuredContent.results.find(
-      (paper) => paper.title === "A Crossref Paper Without DOI"
+      (paper) => paper.title === "A Crossref Paper Without DOI",
     )!;
     expect(noDoi.abstract).toBe("S2 TLDR for no-DOI paper.");
     expect(noDoi.doi).toBeUndefined();
 
     const firstArxivOnly = result.structuredContent.results.find(
-      (paper) => paper.title === "First arXiv Only Work"
+      (paper) => paper.title === "First arXiv Only Work",
     )!;
     expect(firstArxivOnly.arxivId).toBe("2104.11111");
     expect(firstArxivOnly.pdfUrl).toBe("https://semanticscholar.org/pdf/first-arxiv-only");
@@ -312,26 +350,43 @@ describe("academic_search tool", () => {
   it("keeps the longest abstract when several providers supply one", async () => {
     stubProviders({
       crossref: () => Promise.resolve(jsonResponse({ message: { items: [] } })),
-      openalex: () => Promise.resolve(jsonResponse({ results: [{
-        id: "https://openalex.org/W1",
-        title: "Shared Abstract Paper",
-        doi: "https://doi.org/10.1000/shared",
-        authorships: [],
-        abstract_inverted_index: { "abstract": [1], "OpenAlex": [0], "here.": [2] },
-      }] })),
-      semanticScholar: () => Promise.resolve(jsonResponse({ data: [{
-        paperId: "s2-shared",
-        title: "Shared Abstract Paper",
-        externalIds: { DOI: "10.1000/shared" },
-        authors: [],
-        abstract: "Semantic Scholar has the longest abstract of them all by far.",
-      }] })),
-      arxiv: () => Promise.resolve(new Response(
-        '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry>' +
-        '<id>http://arxiv.org/abs/1234.56789v1</id><title>Shared Abstract Paper</title>' +
-        '<summary>arXiv abstract.</summary></entry></feed>',
-        { status: 200 }
-      )),
+      openalex: () =>
+        Promise.resolve(
+          jsonResponse({
+            results: [
+              {
+                id: "https://openalex.org/W1",
+                title: "Shared Abstract Paper",
+                doi: "https://doi.org/10.1000/shared",
+                authorships: [],
+                abstract_inverted_index: { abstract: [1], OpenAlex: [0], "here.": [2] },
+              },
+            ],
+          }),
+        ),
+      semanticScholar: () =>
+        Promise.resolve(
+          jsonResponse({
+            data: [
+              {
+                paperId: "s2-shared",
+                title: "Shared Abstract Paper",
+                externalIds: { DOI: "10.1000/shared" },
+                authors: [],
+                abstract: "Semantic Scholar has the longest abstract of them all by far.",
+              },
+            ],
+          }),
+        ),
+      arxiv: () =>
+        Promise.resolve(
+          new Response(
+            '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry>' +
+              "<id>http://arxiv.org/abs/1234.56789v1</id><title>Shared Abstract Paper</title>" +
+              "<summary>arXiv abstract.</summary></entry></feed>",
+            { status: 200 },
+          ),
+        ),
     });
 
     const { structuredContent: payload } = await academicSearchTool.execute("call-1", {
@@ -341,7 +396,7 @@ describe("academic_search tool", () => {
 
     expect(payload.results).toHaveLength(1);
     expect(payload.results[0].abstract).toBe(
-      "Semantic Scholar has the longest abstract of them all by far."
+      "Semantic Scholar has the longest abstract of them all by far.",
     );
     expect(payload.results[0].providers).toEqual(["openalex", "semantic-scholar", "arxiv"]);
   });
@@ -350,19 +405,29 @@ describe("academic_search tool", () => {
     stubProviders({
       crossref: () => Promise.resolve(jsonResponse({ message: { items: [] } })),
       openalex: () => Promise.resolve(jsonResponse({ results: [] })),
-      semanticScholar: () => Promise.resolve(jsonResponse({ data: [{
-        paperId: "s2-precedence",
-        title: "Precedence Paper",
-        externalIds: { ArXiv: "9999.99999v1" },
-        authors: [],
-        abstract: "S2 abstract.",
-      }] })),
-      arxiv: () => Promise.resolve(new Response(
-        '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry>' +
-        '<id>http://arxiv.org/abs/1234.56789v1</id><title>Precedence Paper</title>' +
-        '<summary>arXiv abstract.</summary></entry></feed>',
-        { status: 200 }
-      )),
+      semanticScholar: () =>
+        Promise.resolve(
+          jsonResponse({
+            data: [
+              {
+                paperId: "s2-precedence",
+                title: "Precedence Paper",
+                externalIds: { ArXiv: "9999.99999v1" },
+                authors: [],
+                abstract: "S2 abstract.",
+              },
+            ],
+          }),
+        ),
+      arxiv: () =>
+        Promise.resolve(
+          new Response(
+            '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry>' +
+              "<id>http://arxiv.org/abs/1234.56789v1</id><title>Precedence Paper</title>" +
+              "<summary>arXiv abstract.</summary></entry></feed>",
+            { status: 200 },
+          ),
+        ),
     });
 
     const { structuredContent: payload } = await academicSearchTool.execute("call-1", {
@@ -383,9 +448,7 @@ describe("academic_search tool", () => {
       numResults: 20,
     });
 
-    const rag = payload.results.find(
-      (paper) => paper.doi === "10.48550/arXiv.2005.11401"
-    )!;
+    const rag = payload.results.find((paper) => paper.doi === "10.48550/arXiv.2005.11401")!;
     expect(rag.citationCount).toBe(12841);
     expect(rag.providers).toContain("semantic-scholar");
   });
@@ -393,21 +456,35 @@ describe("academic_search tool", () => {
   it("does not take citationCount from a non-OpenAlex provider when OpenAlex has none", async () => {
     stubProviders({
       crossref: () => Promise.resolve(jsonResponse({ message: { items: [] } })),
-      openalex: () => Promise.resolve(jsonResponse({ results: [{
-        id: "https://openalex.org/W1",
-        title: "Count Paper",
-        doi: "https://doi.org/10.1000/count",
-        authorships: [],
-        open_access: null,
-      }] })),
-      semanticScholar: () => Promise.resolve(jsonResponse({ data: [{
-        paperId: "s2-count",
-        title: "Count Paper",
-        externalIds: { DOI: "10.1000/count" },
-        authors: [],
-        abstract: "S2 abstract.",
-        citationCount: 99999,
-      }] })),
+      openalex: () =>
+        Promise.resolve(
+          jsonResponse({
+            results: [
+              {
+                id: "https://openalex.org/W1",
+                title: "Count Paper",
+                doi: "https://doi.org/10.1000/count",
+                authorships: [],
+                open_access: null,
+              },
+            ],
+          }),
+        ),
+      semanticScholar: () =>
+        Promise.resolve(
+          jsonResponse({
+            data: [
+              {
+                paperId: "s2-count",
+                title: "Count Paper",
+                externalIds: { DOI: "10.1000/count" },
+                authors: [],
+                abstract: "S2 abstract.",
+                citationCount: 99999,
+              },
+            ],
+          }),
+        ),
       arxiv: () => Promise.resolve(new Response(EMPTY_ARXIV_XML, { status: 200 })),
     });
 
@@ -429,9 +506,7 @@ describe("academic_search tool", () => {
       numResults: 20,
     });
 
-    const matches = payload.results.filter(
-      (paper) => paper.doi === "10.48550/arXiv.2005.11401"
-    );
+    const matches = payload.results.filter((paper) => paper.doi === "10.48550/arXiv.2005.11401");
     expect(matches).toHaveLength(1);
     expect(matches[0].providers).toEqual(["crossref", "openalex", "semantic-scholar", "arxiv"]);
   });
@@ -468,9 +543,9 @@ describe("academic_search tool", () => {
     ]);
     expect(result.structuredContent.providers).toEqual(["crossref", "openalex", "arxiv"]);
     expect(result.structuredContent.results.length).toBeGreaterThan(0);
-    expect(result.structuredContent.results.some(
-      (paper) => paper.doi === "10.48550/arXiv.2005.11401"
-    )).toBe(true);
+    expect(
+      result.structuredContent.results.some((paper) => paper.doi === "10.48550/arXiv.2005.11401"),
+    ).toBe(true);
     expect(result.content[0].text).toContain("Error: [semantic-scholar] S2 offline");
   });
 });
@@ -481,11 +556,13 @@ describe("academic_search tool with GARUDA and IEEE", () => {
   it("treats a single provider's empty 200 as a total failure", async () => {
     stubProviders();
 
-    await expect(academicSearchTool.execute("call-1", {
-      query: "rag",
-      numResults: 20,
-      provider: "garuda",
-    })).rejects.toThrow(/all 1 providers failed/);
+    await expect(
+      academicSearchTool.execute("call-1", {
+        query: "rag",
+        numResults: 20,
+        provider: "garuda",
+      }),
+    ).rejects.toThrow(/all 1 providers failed/);
   });
 
   it("maps GARUDA fields into clean Papers, keeping a no-DOI article and a bare DOI", async () => {
@@ -508,11 +585,13 @@ describe("academic_search tool with GARUDA and IEEE", () => {
     expect(withDoi.authors).toEqual(["Ahmad Fauzi", "Dewi Lestari"]);
     expect(withDoi.venue).toBe("Jurnal Ilmu Komputer, Vol. 12 No. 1 (2024)");
     expect(withDoi.abstract).toBe(
-      "Penelitian ini mengusulkan pendekatan retrieval augmented generation untuk meningkatkan akurasi sistem tanya jawab."
+      "Penelitian ini mengusulkan pendekatan retrieval augmented generation untuk meningkatkan akurasi sistem tanya jawab.",
     );
     expect(withDoi.doi).toBe("10.24843/garuda.2024.001");
     expect(withDoi.url).toBe("https://garuda.kemdiktisaintek.go.id/documents/detail/245678");
-    expect(withDoi.pdfUrl).toBe("https://garuda.kemdiktisaintek.go.id/documents/detail/245678/download");
+    expect(withDoi.pdfUrl).toBe(
+      "https://garuda.kemdiktisaintek.go.id/documents/detail/245678/download",
+    );
     expect(withDoi.providers).toEqual(["garuda"]);
 
     const noDoi = payload.results[1];
@@ -520,7 +599,7 @@ describe("academic_search tool with GARUDA and IEEE", () => {
     expect(noDoi.doi).toBeUndefined();
     expect(noDoi.authors).toEqual(["Budi Santoso"]);
     expect(noDoi.abstract).toBe(
-      "A survey of retrieval augmented generation techniques and their evaluation."
+      "A survey of retrieval augmented generation techniques and their evaluation.",
     );
     expect(noDoi.pdfUrl).toBeUndefined();
 
@@ -530,8 +609,12 @@ describe("academic_search tool with GARUDA and IEEE", () => {
     expect(missing.doi).toBeUndefined();
     expect(missing.abstract).toBeUndefined();
 
-    expect(result.content[0].text).toContain("### 1. Pengaruh Retrieval Augmented Generation pada Sistem Tanya Jawab");
-    expect(result.content[0].text).not.toContain("### 1. Pengaruh Retrieval Augmented Generation pada Sistem Tanya Jawab — Ahmad Fauzi");
+    expect(result.content[0].text).toContain(
+      "### 1. Pengaruh Retrieval Augmented Generation pada Sistem Tanya Jawab",
+    );
+    expect(result.content[0].text).not.toContain(
+      "### 1. Pengaruh Retrieval Augmented Generation pada Sistem Tanya Jawab — Ahmad Fauzi",
+    );
   });
 
   it("maps IEEE records into clean Papers with document URLs and bare DOIs", async () => {
@@ -555,7 +638,9 @@ describe("academic_search tool with GARUDA and IEEE", () => {
     expect(first.venue).toBe("IEEE Access");
     expect(first.year).toBe(2023);
     expect(first.doi).toBe("10.1109/ACCESS.2023.1234567");
-    expect(first.abstract).toBe("We evaluate deep learning models for Indonesian text classification.");
+    expect(first.abstract).toBe(
+      "We evaluate deep learning models for Indonesian text classification.",
+    );
     expect(first.url).toBe("https://ieeexplore.ieee.org/document/10123456");
     expect(first.providers).toEqual(["ieee"]);
 
@@ -564,7 +649,9 @@ describe("academic_search tool with GARUDA and IEEE", () => {
     expect(second.url).toBe("https://ieeexplore.ieee.org/document/10234567");
     expect(second.title).not.toContain(" — ");
 
-    expect(result.content[0].text).toContain("### 1. Deep Learning for Indonesian Text Classification");
+    expect(result.content[0].text).toContain(
+      "### 1. Deep Learning for Indonesian Text Classification",
+    );
   });
 
   it("keeps a no-DOI GARUDA article and merges it by normalized title with the IEEE record", async () => {
@@ -592,18 +679,18 @@ describe("academic_search tool with GARUDA and IEEE", () => {
     expect(payload.results).toHaveLength(4);
 
     const merged = payload.results.find(
-      (paper) => paper.title === "A Survey of Retrieval-Augmented Generation"
+      (paper) => paper.title === "A Survey of Retrieval-Augmented Generation",
     )!;
     expect(payload.results.filter((paper) => paper.title === merged.title)).toHaveLength(1);
     expect(merged.doi).toBe("10.1109/TKDE.2024.2345678");
     expect(merged.authors).toEqual(["Jane Doe"]);
     expect(merged.abstract).toBe(
-      "A survey of retrieval augmented generation techniques and their evaluation."
+      "A survey of retrieval augmented generation techniques and their evaluation.",
     );
     expect(merged.providers).toEqual(["ieee", "garuda"]);
 
     const garudaOnly = payload.results.find(
-      (paper) => paper.title === "Catatan Singkat tanpa Abstrak"
+      (paper) => paper.title === "Catatan Singkat tanpa Abstrak",
     )!;
     expect(garudaOnly.doi).toBeUndefined();
     expect(garudaOnly.providers).toEqual(["garuda"]);
@@ -628,7 +715,10 @@ describe("academic_search tool with GARUDA and IEEE", () => {
       { provider: "ieee", message: "IEEE offline" },
     ]);
     expect(result.structuredContent.providers).toEqual([
-      "crossref", "openalex", "semantic-scholar", "arxiv",
+      "crossref",
+      "openalex",
+      "semantic-scholar",
+      "arxiv",
     ]);
     expect(result.structuredContent.results.length).toBeGreaterThan(0);
     expect(result.content[0].text).toContain("Error: [garuda] GARUDA offline");
@@ -637,7 +727,9 @@ describe("academic_search tool with GARUDA and IEEE", () => {
   });
 
   it("still extracts GARUDA fields when the listing markup changes attribute order", async () => {
-    stubProviders({ garuda: () => Promise.resolve(new Response(garudaChangedHtml, { status: 200 })) });
+    stubProviders({
+      garuda: () => Promise.resolve(new Response(garudaChangedHtml, { status: 200 })),
+    });
 
     const result = await academicSearchTool.execute("call-1", {
       query: "rag",
@@ -653,7 +745,7 @@ describe("academic_search tool with GARUDA and IEEE", () => {
     expect(paper.authors).toEqual(["Rangga Pratama"]);
     expect(paper.venue).toBe("Jurnal Rekayasa");
     expect(paper.abstract).toBe(
-      "Changed markup variant: implementasi retrieval augmented generation pada perpustakaan digital."
+      "Changed markup variant: implementasi retrieval augmented generation pada perpustakaan digital.",
     );
     expect(paper.doi).toBe("10.24843/garuda.2025.002");
     expect(paper.pdfUrl).toBe("https://garuda.kemdiktisaintek.go.id/documents/detail/245681/pdf");

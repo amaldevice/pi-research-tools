@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { Type } from "typebox";
-import { defineTool } from "@earendil-works/pi-coding-agent";
+import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 
 /** pi-web-access tool identifiers, with the defaults from its web-search.json. */
 export interface WebAccessToolNames {
@@ -75,7 +75,7 @@ export function readWebAccessToolNames(configPath?: string): WebAccessToolNames 
     fetchContent: renamed(names.fetchContent, DEFAULT_WEB_ACCESS_TOOL_NAMES.fetchContent),
     getSearchContent: renamed(
       names.getSearchContent,
-      DEFAULT_WEB_ACCESS_TOOL_NAMES.getSearchContent
+      DEFAULT_WEB_ACCESS_TOOL_NAMES.getSearchContent,
     ),
   };
 }
@@ -92,8 +92,12 @@ export function hiddenToolNames(config: WebAccessToolNames): Set<string> {
 }
 
 /** Whether a declared tool name belongs in the hidden set. */
-export function isHidden(name: string, hiddenNames: ReadonlySet<string> | readonly string[]): boolean {
-  return hiddenNames instanceof Set ? hiddenNames.has(name) : hiddenNames.includes(name);
+export function isHidden(
+  name: string,
+  hiddenNames: ReadonlySet<string> | readonly string[],
+): boolean {
+  if ("has" in hiddenNames) return hiddenNames.has(name);
+  return hiddenNames.includes(name);
 }
 
 interface Loadout {
@@ -104,12 +108,20 @@ interface PointerContext {
   tools: Array<{ name: string }>;
 }
 
+type PointerTool = ToolDefinition & {
+  defaultActive: boolean;
+  prepareLoadout(
+    loadout: Loadout,
+    configPath?: string,
+  ): { hiddenDeclarations: string[] } | undefined;
+};
+
 /**
  * The one tool declared to the model. Hiding uses codemode's own mechanism
  * (`prepareLoadout` + `hiddenDeclarations`): the other tools stay active and
  * callable from scripts, but their declarations are left out of requests.
  */
-export const researchToolsPointer = defineTool({
+const pointerDefinition = {
   name: "research_tools",
   label: "research_tools",
   // pi only calls prepareLoadout for active tools.
@@ -128,9 +140,9 @@ export const researchToolsPointer = defineTool({
     const hiddenDeclarations = [...declaredNames].filter((name) => isHidden(name, hidden));
     return hiddenDeclarations.length > 0 ? { hiddenDeclarations } : undefined;
   },
-  async execute(_toolCallId, _params, _signal, _onUpdate, ctx: PointerContext) {
+  async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
     const hidden = hiddenToolNames(readWebAccessToolNames());
-    const registered = ctx.tools
+    const registered = ((ctx as unknown as PointerContext).tools ?? [])
       .map((tool) => tool.name)
       .filter((name) => isHidden(name, hidden))
       .sort();
@@ -145,4 +157,6 @@ export const researchToolsPointer = defineTool({
       details: { hidden: registered },
     };
   },
-});
+} satisfies PointerTool;
+
+export const researchToolsPointer = defineTool(pointerDefinition) as unknown as PointerTool;

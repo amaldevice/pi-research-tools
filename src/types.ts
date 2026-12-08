@@ -9,7 +9,9 @@ export const Paper = Type.Object({
   authors: Type.Array(Type.String(), { description: "Display names, in order." }),
   venue: Type.Optional(Type.String()),
   year: Type.Optional(Type.Number()),
-  abstract: Type.Optional(Type.String({ description: "Cut at 400 chars in search; full in detail." })),
+  abstract: Type.Optional(
+    Type.String({ description: "Cut at 400 chars in search; full in detail." }),
+  ),
   abstractTruncated: Type.Optional(Type.Boolean()),
   pdfUrl: Type.Optional(Type.String({ description: "Direct PDF link, only when open." })),
   citationCount: Type.Optional(Type.Number({ description: "OpenAlex only." })),
@@ -27,7 +29,9 @@ export type ProviderError = Static<typeof ProviderError>;
 /** Payload returned by academic_search; also its declared outputSchema. */
 export const AcademicSearchPayload = Type.Object({
   query: Type.String(),
-  providers: Type.Array(Type.String(), { description: "Providers that answered with at least one paper." }),
+  providers: Type.Array(Type.String(), {
+    description: "Providers that answered with at least one paper.",
+  }),
   results: Type.Array(Paper),
   errors: Type.Array(ProviderError),
 });
@@ -43,7 +47,9 @@ export const HfRepo = Type.Object({
   library: Type.Optional(Type.String()),
   lastModified: Type.Optional(Type.String({ description: "ISO 8601." })),
   license: Type.Optional(Type.String({ description: "Harvested from tags[], e.g. 'apache-2.0'." })),
-  baseModel: Type.Optional(Type.String({ description: "Harvested from tags[], e.g. 'Qwen/Qwen3.8-27B'." })),
+  baseModel: Type.Optional(
+    Type.String({ description: "Harvested from tags[], e.g. 'Qwen/Qwen3.8-27B'." }),
+  ),
   gated: Type.Boolean(),
 });
 export type HfRepo = Static<typeof HfRepo>;

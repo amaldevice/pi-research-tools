@@ -32,7 +32,10 @@ describe("download_paper tool", () => {
   });
 
   it("marks HTTP failures as a tool error", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 404 })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("", { status: 404 })),
+    );
 
     const result = await downloadPaperTool.execute("call-1", { paperId: "2301.12345" });
 
@@ -45,8 +48,11 @@ describe("download_paper tool", () => {
       "fetch",
       vi.fn(
         async () =>
-          new Response("<html>not a pdf</html>", { status: 200, headers: { "content-type": "text/html" } })
-      )
+          new Response("<html>not a pdf</html>", {
+            status: 200,
+            headers: { "content-type": "text/html" },
+          }),
+      ),
     );
 
     const result = await downloadPaperTool.execute("call-1", { paperId: "2301.12345" });
@@ -60,7 +66,7 @@ describe("download_paper tool", () => {
       "fetch",
       vi.fn(async () => {
         throw new Error("socket hang up");
-      })
+      }),
     );
 
     const result = await downloadPaperTool.execute("call-1", { paperId: "2301.12345" });
@@ -70,7 +76,10 @@ describe("download_paper tool", () => {
   });
 
   it("marks directory-creation failures as a tool error", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => pdfResponse()));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => pdfResponse()),
+    );
     vi.mocked(mkdir).mockRejectedValueOnce(new Error("EACCES: permission denied"));
 
     const result = await downloadPaperTool.execute("call-1", { paperId: "2301.12345" });
@@ -80,7 +89,10 @@ describe("download_paper tool", () => {
   });
 
   it("marks file-write failures as a tool error", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => pdfResponse()));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => pdfResponse()),
+    );
     vi.mocked(writeFile).mockRejectedValueOnce(new Error("ENOSPC: no space left on device"));
 
     const result = await downloadPaperTool.execute("call-1", { paperId: "2301.12345" });
@@ -90,7 +102,10 @@ describe("download_paper tool", () => {
   });
 
   it("reports success with the destination path and no error flag", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => pdfResponse()));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => pdfResponse()),
+    );
 
     const result = await downloadPaperTool.execute("call-1", { paperId: "2301.12345" });
 
