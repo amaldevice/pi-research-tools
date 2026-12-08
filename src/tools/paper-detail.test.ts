@@ -246,7 +246,9 @@ describe("paper_detail tool", () => {
     expect(paper.pdfUrl).toBe("https://oa.example/full.pdf");
     expect(paper.arxivId).toBe("2005.11401");
     expect(paper.providers).toEqual(["crossref", "openalex", "arxiv"]);
-    expect(result.structuredContent!.errors).toEqual([]);
+    expect(result.structuredContent!.errors).toEqual([
+      { provider: "semantic-scholar", message: "no papers returned" },
+    ]);
     expect(calls.some((url) => url.includes("query.bibliographic"))).toBe(false);
     expect(calls.some((url) => url.includes("api.openalex.org/works?"))).toBe(false);
   });
@@ -290,6 +292,7 @@ describe("paper_detail tool", () => {
 
     expect(result.structuredContent!.paper.arxivId).toBe("2005.11402");
     expect(result.structuredContent!.errors).toEqual([
+      { provider: "semantic-scholar", message: "no papers returned" },
       { provider: "crossref", message: "no DOI in arXiv or Semantic Scholar response; skipped DOI-based lookup" },
       { provider: "openalex", message: "no DOI in arXiv or Semantic Scholar response; skipped DOI-based lookup" },
     ]);
@@ -384,5 +387,95 @@ describe("paper_detail tool", () => {
 
     expect(registered.find((tool) => tool.name === "paper_detail")).toBe(paperDetailTool);
     expect(registered.some((tool) => tool.name === "garuda_detail")).toBe(false);
+  });
+
+  it("rejects a mismatched DOI instead of returning a different paper", async () => {
+    const wrongCrossref = {
+      status: "ok",
+      message: {
+        DOI: "10.9999/wrong",
+        title: ["Wrong Title"],
+        author: [{ given: "Wrong", family: "Author" }],
+        URL: "https://doi.org/10.9999/wrong",
+      },
+    };
+    const wrongOpenalex = {
+      id: "https://openalex.org/W9",
+      doi: "https://doi.org/10.9999/wrong",
+      title: "Wrong Title",
+      publication_year: 2021,
+      cited_by_count: 1,
+      authorships: [],
+    };
+    const wrongS2 = { ...s2Paper, externalIds: { DOI: "10.9999/wrong" } };
+    stubFetch([
+      [/api\.crossref\.org\/works\//, wrongCrossref],
+      [/api\.openalex\.org\/works\//, wrongOpenalex],
+      [/api\.semanticscholar\.org\/graph\/v1\/paper\//, wrongS2],
+    ]);
+
+    const result = await paperDetailTool.execute("call-1", { id: "10.1234/abc" });
+
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toBeUndefined();
+  });
+
+  it("rejects a mismatched arXiv ID instead of returning a different paper", async () => {
+    const arxivXml = `<?xml version="1.0"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+<entry><id>http://arxiv.org/abs/2005.99999v1</id><title>Wrong arXiv paper</title></entry>
+</feed>`;
+    const wrongS2 = {
+      ...s2Paper,
+      externalIds: { ArXiv: "2005.99999v1" },
+    };
+    stubFetch([
+      [/export\.arxiv\.org\/api\/query/, arxivXml],
+      [/api\.semanticscholar\.org\/graph\/v1\/paper\//, wrongS2],
+    ]);
+
+    const result = await paperDetailTool.execute("call-1", { id: "2005.11401" });
+
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toBeUndefined();
+  });
+
+  it("reports every provider outcome when all lookups are empty", async () => {
+    stubFetch([
+      [/api\.crossref\.org\/works\//, { message: { items: [] } }],
+      [/api\.openalex\.org\/works\//, { results: [] }],
+      [/api\.semanticscholar\.org\/graph\/v1\/paper\//, { data: [] }],
+    ]);
+
+    const result = await paperDetailTool.execute("call-1", { id: "10.1234/abc" });
+
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toBeUndefined();
+    const text = result.content[0].text;
+    expect(text).toContain("crossref");
+    expect(text).toContain("openalex");
+    expect(text).toContain("semantic-scholar");
+  });
+
+  it("keeps partial enrichment when one provider returns the requested DOI", async () => {
+    const wrongOpenalex = {
+      id: "https://openalex.org/W9",
+      doi: "https://doi.org/10.9999/wrong",
+      title: "Wrong Title",
+      publication_year: 2021,
+      cited_by_count: 1,
+      authorships: [],
+    };
+    stubFetch([
+      [/api\.crossref\.org\/works\//, crossrefWork],
+      [/api\.openalex\.org\/works\//, wrongOpenalex],
+      [/api\.semanticscholar\.org\/graph\/v1\/paper\//, { data: [] }],
+    ]);
+
+    const result = await paperDetailTool.execute("call-1", { id: "10.1234/abc" });
+
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent!.paper.doi).toBe("10.1234/abc");
+    expect(result.structuredContent!.errors.length).toBeGreaterThan(0);
   });
 });

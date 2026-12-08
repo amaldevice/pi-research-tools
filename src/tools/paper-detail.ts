@@ -53,6 +53,22 @@ async function arxivById(id: string): Promise<Paper[]> {
   return parseArxivXml(await res.text());
 }
 
+function normalizeDoiForMatch(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const bare = value
+    .trim()
+    .replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")
+    .replace(/^doi:\s*/i, "")
+    .trim();
+  return bare ? bare.toLowerCase() : undefined;
+}
+
+function normalizeArxivForMatch(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const bare = value.trim().toLowerCase().replace(/v\d+$/, "");
+  return bare || undefined;
+}
+
 /** Map the GARUDA detail shape into the normalized Paper record. No rendering here. */
 export function garudaDetailToPaper(detail: GarudaDetail): Paper {
   const year = detail.publishDate.match(/\b(?:19|20)\d{2}\b/)?.[0];
@@ -130,6 +146,8 @@ export async function resolvePaperDetail(id: string): Promise<{ paper: Paper; er
       } else if (outcome.value.length > 0) {
         groups.push({ provider, papers: outcome.value });
         collected.push(...outcome.value);
+      } else {
+        errors.push({ provider, message: "no papers returned" });
       }
     });
     return collected;
@@ -183,16 +201,46 @@ export async function resolvePaperDetail(id: string): Promise<{ paper: Paper; er
   }
 
   const papers = mergePapers(groups, { truncateAbstract: false });
+  // Every failure message names each provider outcome, so an empty fan-out and
+  // a fan-out of unrelated records stay distinguishable from hard lookup errors.
+  const outcomeSummary = errors.length > 0
+    ? errors.map((error) => `${error.provider}: ${error.message}`).join("; ")
+    : "no provider details";
   if (papers.length === 0) {
-    throw new Error(`No paper found for ${id}`);
+    throw new Error(`No paper found for ${id} (${outcomeSummary})`);
   }
-  // A provider queried by an id may return a different record; never pick that one.
-  const paper = identifier.type === "arxiv"
-    ? papers.find((candidate) => candidate.arxivId === identifier.value) ?? papers[0]
-    : identifier.type === "doi"
-      ? papers.find((candidate) => candidate.doi === identifier.value) ?? papers[0]
-      : papers[0];
-  return { paper, errors };
+  // A provider queried by an id may return a different record; never pick that
+  // one. Identifiers compare normalized (DOI case-insensitive, arXiv version
+  // stripped), and a fan-out with no matching record is an explicit error.
+  if (identifier.type === "arxiv") {
+    const want = normalizeArxivForMatch(identifier.value);
+    const paper = papers.find((candidate) => normalizeArxivForMatch(candidate.arxivId) === want);
+    if (!paper) {
+      throw new Error(
+        `No matching record for arXiv ${identifier.value} among ${papers.length} provider paper(s) (${outcomeSummary})`
+      );
+    }
+    return { paper, errors };
+  }
+  if (identifier.type === "doi") {
+    const want = normalizeDoiForMatch(identifier.value);
+    const paper = papers.find((candidate) => normalizeDoiForMatch(candidate.doi) === want);
+    if (!paper) {
+      throw new Error(
+        `No matching record for DOI ${identifier.value} among ${papers.length} provider paper(s) (${outcomeSummary})`
+      );
+    }
+    return { paper, errors };
+  }
+  if (identifier.type === "garuda") {
+    // GARUDA detail is authoritative; enrichment by DOI must not displace it.
+    const paper = papers.find((candidate) => candidate.providers.includes("garuda"));
+    if (!paper) {
+      throw new Error(`No matching record for GARUDA article ${identifier.value} (${outcomeSummary})`);
+    }
+    return { paper, errors };
+  }
+  throw new Error(`No paper found for ${id} (${outcomeSummary})`);
 }
 
 export const paperDetailTool = {
