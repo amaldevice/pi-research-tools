@@ -38,7 +38,7 @@ export async function arxivFetch(url: string, init: RequestInit): Promise<Respon
 
 export async function arxivSearch(
   query: string,
-  opts: { numResults?: number }
+  opts: { numResults?: number; signal?: AbortSignal }
 ): Promise<Paper[]> {
   const url = new URL(ARXIV_API);
   url.searchParams.set("search_query", `all:${query}`);
@@ -46,9 +46,11 @@ export async function arxivSearch(
   url.searchParams.set("max_results", String(opts.numResults ?? 5));
   url.searchParams.set("sortBy", "relevance");
 
+  const timeoutSignal = AbortSignal.timeout(PROVIDER_TIMEOUT_MS.arxiv);
+  const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutSignal]) : timeoutSignal;
   const res = await arxivFetch(url.toString(), {
     headers: { Accept: "application/atom+xml" },
-    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS.arxiv),
+    signal,
   });
   if (!res.ok) throw new Error(`arXiv ${res.status}`);
 

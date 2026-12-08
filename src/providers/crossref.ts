@@ -9,7 +9,7 @@ const SELECT = "DOI,title,author,abstract,published,issued,container-title,URL,s
 
 export async function crossrefSearch(
   query: string,
-  opts: { numResults?: number }
+  opts: { numResults?: number; signal?: AbortSignal }
 ): Promise<Paper[]> {
   const url = new URL(CROSSREF_API);
   url.searchParams.set("query.bibliographic", query);
@@ -18,9 +18,11 @@ export async function crossrefSearch(
   const mailto = process.env.CROSSREF_MAILTO;
   if (mailto) url.searchParams.set("mailto", mailto);
 
+  const timeoutSignal = AbortSignal.timeout(PROVIDER_TIMEOUT_MS.crossref);
+  const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutSignal]) : timeoutSignal;
   const res = await fetch(url.toString(), {
     headers: { Accept: "application/json" },
-    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS.crossref),
+    signal,
   });
   if (!res.ok) throw new Error(`Crossref ${res.status}`);
 

@@ -8,7 +8,7 @@ const IEEE_SEARCH_URL = "https://ieeexplore.ieee.org/rest/search";
 
 export async function ieeeSearch(
   query: string,
-  opts: { numResults?: number; startYear?: number; endYear?: number }
+  opts: { numResults?: number; startYear?: number; endYear?: number; signal?: AbortSignal }
 ): Promise<Paper[]> {
   const payload: Record<string, unknown> = {
     newsearch: true,
@@ -25,6 +25,8 @@ export async function ieeeSearch(
     payload.ranges = [`${opts.startYear}_${new Date().getFullYear() + 1}_Year`];
   }
 
+  const timeoutSignal = AbortSignal.timeout(PROVIDER_TIMEOUT_MS.ieee);
+  const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutSignal]) : timeoutSignal;
   const res = await fetch(IEEE_SEARCH_URL, {
     method: "POST",
     headers: {
@@ -35,7 +37,7 @@ export async function ieeeSearch(
       "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
     },
     body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS.ieee),
+    signal,
   });
 
   if (!res.ok) throw new Error(`IEEE ${res.status}`);

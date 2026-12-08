@@ -8,7 +8,7 @@ const GARUDA_BASE = "https://garuda.kemdiktisaintek.go.id";
 
 export async function garudaSearch(
   query: string,
-  opts: { numResults?: number; searchField?: string; yearFrom?: number; yearTo?: number; pdfOnly?: boolean }
+  opts: { numResults?: number; searchField?: string; yearFrom?: number; yearTo?: number; pdfOnly?: boolean; signal?: AbortSignal }
 ): Promise<Paper[]> {
   const params = new URLSearchParams({ q: query, page: "1" });
   if (opts.searchField) params.set("select", opts.searchField);
@@ -16,12 +16,14 @@ export async function garudaSearch(
   if (opts.yearTo) params.set("to", String(opts.yearTo));
   if (opts.pdfOnly) params.set("pdf", "1");
 
+  const timeoutSignal = AbortSignal.timeout(PROVIDER_TIMEOUT_MS.garuda);
+  const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutSignal]) : timeoutSignal;
   const res = await fetch(`${GARUDA_BASE}/documents?${params}`, {
     headers: {
       "User-Agent": "Mozilla/5.0 mimo-web-search/0.7",
       Accept: "text/html,application/xhtml+xml",
     },
-    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS.garuda),
+    signal,
   });
 
   if (!res.ok) throw new Error(`GARUDA ${res.status}`);

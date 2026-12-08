@@ -10,11 +10,16 @@ import { semanticScholarSearch } from "./semantic-scholar.js";
  * One entry per fan-out provider: budget, merge priority, and call site.
  * Adding a provider means editing this file and the provider module only.
  */
+/** Per-attempt cancellation, threaded from the fan-out budget to the fetch. */
+export interface ProviderSearchOptions {
+  signal?: AbortSignal;
+}
+
 export interface ProviderDefinition {
   name: AcademicProvider;
   timeoutMs: number;
   priority: number;
-  search: (query: string, numResults?: number) => Promise<Paper[]>;
+  search: (query: string, numResults?: number, opts?: ProviderSearchOptions) => Promise<Paper[]>;
 }
 
 export type AcademicProvider =
@@ -27,12 +32,12 @@ export type AcademicProvider =
 
 /** Ordered by merge priority (ADR 0002); see FANOUT_PROVIDERS for call order. */
 export const PROVIDERS: readonly ProviderDefinition[] = [
-  { name: "crossref", priority: 0, timeoutMs: 6000, search: (q, n) => crossrefSearch(q, { numResults: n }) },
-  { name: "openalex", priority: 1, timeoutMs: 6000, search: (q, n) => openalexSearch(q, { numResults: n }) },
-  { name: "semantic-scholar", priority: 2, timeoutMs: 6000, search: (q, n) => semanticScholarSearch(q, { numResults: n }) },
-  { name: "arxiv", priority: 3, timeoutMs: 6000, search: (q, n) => arxivSearch(q, { numResults: n }) },
-  { name: "ieee", priority: 4, timeoutMs: 2500, search: (q, n) => ieeeSearch(q, { numResults: n }) },
-  { name: "garuda", priority: 5, timeoutMs: 2500, search: (q, n) => garudaSearch(q, { numResults: n }) },
+  { name: "crossref", priority: 0, timeoutMs: 6000, search: (q, n, opts) => crossrefSearch(q, { numResults: n, signal: opts?.signal }) },
+  { name: "openalex", priority: 1, timeoutMs: 6000, search: (q, n, opts) => openalexSearch(q, { numResults: n, signal: opts?.signal }) },
+  { name: "semantic-scholar", priority: 2, timeoutMs: 6000, search: (q, n, opts) => semanticScholarSearch(q, { numResults: n, signal: opts?.signal }) },
+  { name: "arxiv", priority: 3, timeoutMs: 6000, search: (q, n, opts) => arxivSearch(q, { numResults: n, signal: opts?.signal }) },
+  { name: "ieee", priority: 4, timeoutMs: 2500, search: (q, n, opts) => ieeeSearch(q, { numResults: n, signal: opts?.signal }) },
+  { name: "garuda", priority: 5, timeoutMs: 2500, search: (q, n, opts) => garudaSearch(q, { numResults: n, signal: opts?.signal }) },
 ];
 
 const BY_NAME = new Map<string, ProviderDefinition>(PROVIDERS.map((entry) => [entry.name, entry]));
@@ -63,9 +68,10 @@ export const PROVIDER_TIMEOUT_MS = Object.fromEntries(
 export function callProvider(
   name: AcademicProvider,
   query: string,
-  numResults?: number
+  numResults?: number,
+  opts?: ProviderSearchOptions
 ): Promise<Paper[]> {
   const provider = BY_NAME.get(name);
   if (!provider) throw new Error(`${name} is not wired into the fan-out yet`);
-  return provider.search(query, numResults);
+  return provider.search(query, numResults, opts);
 }
