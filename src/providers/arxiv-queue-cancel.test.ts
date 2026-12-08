@@ -1,0 +1,76 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { arxivSearch, resetArxivThrottle } from "./arxiv.js";
+
+const FEED =
+  '<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom"></feed>';
+
+beforeEach(() => {
+  resetArxivThrottle();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("arxiv cancelled queue entries (#34)", () => {
+  it("cancelled-queued caller never fetches; others run in reservation order spaced >=3s", async () => {
+    vi.useFakeTimers();
+    const fetchTimes: number[] = [];
+    const fetchedQueries: string[] = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      fetchTimes.push(Date.now());
+      fetchedQueries.push(new URL(url).searchParams.get("search_query") ?? url);
+      return new Response(FEED);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const a = arxivSearch("A-first", {});
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Three callers queue ~1s after the first; B will be cancelled while queued.
+    await vi.advanceTimersByTimeAsync(999);
+    const canceller = new AbortController();
+    const b = arxivSearch("B-cancelled", { signal: canceller.signal });
+    const c = arxivSearch("C-second", {});
+    const d = arxivSearch("D-third", {});
+    // Attach the rejection handler before aborting so it is never unobserved.
+    const bSettled = expect(b).rejects.toThrow("caller went away");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(500);
+    canceller.abort(new Error("caller went away"));
+    await bSettled;
+    expect(fetchedQueries).not.toContain("all:B-cancelled");
+
+    // Advance beyond B's reserved slot (t=3000): B must still never fetch.
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(fetchedQueries).not.toContain("all:B-cancelled");
+
+    // C fires at its reserved slot (t=6000), D at its own (t=9000).
+    await vi.advanceTimersByTimeAsync(3000);
+    await vi.advanceTimersByTimeAsync(3000);
+    await Promise.all([a, c, d]);
+
+    expect(fetchedQueries).toEqual(["all:A-first", "all:C-second", "all:D-third"]);
+    expect(fetchTimes).toHaveLength(3);
+    expect(fetchTimes[1] - fetchTimes[0]).toBeGreaterThanOrEqual(3000);
+    expect(fetchTimes[2] - fetchTimes[1]).toBeGreaterThanOrEqual(3000);
+  });
+
+  it("pre-aborted caller starts no fetch", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => new Response(FEED));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const caller = new AbortController();
+    caller.abort(new Error("caller went away"));
+    await expect(arxivSearch("never", { signal: caller.signal })).rejects.toThrow(
+      "caller went away"
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

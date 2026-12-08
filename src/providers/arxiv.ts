@@ -19,12 +19,31 @@ export function resetArxivThrottle(): void {
 /**
  * Reserve the next slot synchronously, then wait for it. Concurrent callers queue
  * behind one another instead of all observing the same stale timestamp.
+ * The reservation is kept even when the waiter is cancelled: the slot simply
+ * goes unused, so remaining callers keep their order and spacing and the
+ * shared throttle is never reset or corrupted.
+ * The wait observes the caller's abort signal so a caller cancelled while
+ * queued rejects instead of issuing its request when the slot arrives.
  */
-async function waitForSlot(): Promise<void> {
+async function waitForSlot(signal?: AbortSignal | null): Promise<void> {
   const now = Date.now();
   const wait = lastRequestAt === undefined ? 0 : Math.max(0, lastRequestAt + MIN_INTERVAL_MS - now);
   lastRequestAt = now + wait;
-  if (wait > 0) await new Promise<void>((resolve) => setTimeout(resolve, wait));
+  signal?.throwIfAborted();
+  if (wait <= 0) return;
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(onSlot, wait);
+    function onSlot(): void {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }
+    function onAbort(): void {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      reject(signal?.reason ?? new DOMException("aborted", "AbortError"));
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 /**
@@ -32,13 +51,16 @@ async function waitForSlot(): Promise<void> {
  * here, so neither can bypass the three-second slot.
  */
 export async function arxivFetch(url: string, init: RequestInit): Promise<Response> {
-  await waitForSlot();
+  await waitForSlot(init.signal as AbortSignal | null | undefined);
+  // A caller aborted while queued — or in the gap between slot and fetch —
+  // must never issue its request.
+  init.signal?.throwIfAborted();
   return fetch(url, init);
 }
 
 export async function arxivSearch(
   query: string,
-  opts: { numResults?: number }
+  opts: { numResults?: number; signal?: AbortSignal }
 ): Promise<Paper[]> {
   const url = new URL(ARXIV_API);
   url.searchParams.set("search_query", `all:${query}`);
@@ -46,9 +68,11 @@ export async function arxivSearch(
   url.searchParams.set("max_results", String(opts.numResults ?? 5));
   url.searchParams.set("sortBy", "relevance");
 
+  const timeoutSignal = AbortSignal.timeout(PROVIDER_TIMEOUT_MS.arxiv);
+  const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutSignal]) : timeoutSignal;
   const res = await arxivFetch(url.toString(), {
     headers: { Accept: "application/atom+xml" },
-    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS.arxiv),
+    signal,
   });
   if (!res.ok) throw new Error(`arXiv ${res.status}`);
 
