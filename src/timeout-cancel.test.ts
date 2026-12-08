@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetArxivThrottle } from "./providers/arxiv.js";
 import { runProvider } from "./search.js";
+import { academicSearchTool } from "./tools/academic-search.js";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status });
@@ -110,6 +111,41 @@ describe("provider timeout cancellation (issue #28)", () => {
     expect(settledBeforeRetry).toEqual([true]);
   });
 
+  it("does not retry while the timed-out attempt is still unsettled", async () => {
+    vi.useFakeTimers();
+    let attempts = 0;
+    let active = 0;
+    let maxActive = 0;
+
+    // A transport that ignores abort must not be retried concurrently. The
+    // caller still gets the timeout; the retry is abandoned if the transport
+    // has not settled by the end of the backoff.
+    const fetchMock = vi.fn((_input: string | URL | Request, _init?: RequestInit) => {
+      attempts += 1;
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      return new Promise<Response>(() => {});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    let settled = false;
+    let failure: unknown;
+    const pending = runProvider("crossref", "rag", 5).catch((error) => {
+      settled = true;
+      failure = error;
+    });
+
+    await vi.advanceTimersByTimeAsync(6000);
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(settled).toBe(true);
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toBe("timeout after 6000ms");
+    expect(attempts).toBe(1);
+    expect(maxActive).toBe(1);
+    await pending;
+  });
+
   it("propagates caller abort to the active fetch", async () => {
     vi.useFakeTimers();
     const seenSignals: AbortSignal[] = [];
@@ -153,5 +189,37 @@ describe("provider timeout cancellation (issue #28)", () => {
       "caller went away"
     );
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("forwards the tool execute signal to the active provider fetch", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn((_input: string | URL | Request, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        if (signal?.aborted) {
+          reject(new Error("aborted"));
+          return;
+        }
+        signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const caller = new AbortController();
+    const outcome = academicSearchTool
+      .execute("call-1", { query: "rag", provider: "crossref" }, caller.signal)
+      .then(
+        () => undefined,
+        (error) => error as Error
+      );
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    caller.abort(new Error("caller went away"));
+    await vi.advanceTimersByTimeAsync(1);
+
+    const error = await outcome;
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toContain("caller went away");
   });
 });

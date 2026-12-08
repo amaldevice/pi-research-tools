@@ -69,6 +69,24 @@ function normalizeArxivForMatch(value: string | undefined): string | undefined {
   return bare || undefined;
 }
 
+function matchesDoi(doi: string): (paper: Paper) => boolean {
+  const want = normalizeDoiForMatch(doi);
+  return (paper) => normalizeDoiForMatch(paper.doi) === want;
+}
+
+function matchesArxiv(arxivId: string): (paper: Paper) => boolean {
+  const want = normalizeArxivForMatch(arxivId);
+  return (paper) => normalizeArxivForMatch(paper.arxivId) === want;
+}
+
+function doiLookups(doi: string): Lookup[] {
+  return [
+    { provider: "crossref", load: () => crossrefByDoi(doi) },
+    { provider: "openalex", load: () => openalexByDoi(doi) },
+    { provider: "semantic-scholar", load: () => semanticScholarBy("DOI", doi) },
+  ];
+}
+
 /** Map the GARUDA detail shape into the normalized Paper record. No rendering here. */
 export function garudaDetailToPaper(detail: GarudaDetail): Paper {
   const year = detail.publishDate.match(/\b(?:19|20)\d{2}\b/)?.[0];
@@ -136,18 +154,33 @@ export async function resolvePaperDetail(id: string): Promise<{ paper: Paper; er
 
   const groups: ProviderPapers[] = [];
   const errors: ProviderError[] = [];
-  const collect = async (lookups: Lookup[]): Promise<Paper[]> => {
+  const collect = async (
+    lookups: Lookup[],
+    matches: (paper: Paper) => boolean,
+    expected: string
+  ): Promise<Paper[]> => {
     const collected: Paper[] = [];
     const settled = await Promise.allSettled(lookups.map((lookup) => lookup.load()));
     settled.forEach((outcome, i) => {
       const { provider } = lookups[i];
       if (outcome.status === "rejected") {
         errors.push({ provider, message: messageOf(outcome.reason) });
-      } else if (outcome.value.length > 0) {
-        groups.push({ provider, papers: outcome.value });
-        collected.push(...outcome.value);
-      } else {
+      } else if (outcome.value.length === 0) {
         errors.push({ provider, message: "no papers returned" });
+      } else {
+        const accepted = outcome.value.filter(matches);
+        if (accepted.length === 0) {
+          errors.push({ provider, message: `returned no record matching ${expected}` });
+          return;
+        }
+        if (accepted.length < outcome.value.length) {
+          errors.push({
+            provider,
+            message: `ignored ${outcome.value.length - accepted.length} record(s) not matching ${expected}`,
+          });
+        }
+        groups.push({ provider, papers: accepted });
+        collected.push(...accepted);
       }
     });
     return collected;
@@ -166,38 +199,40 @@ export async function resolvePaperDetail(id: string): Promise<{ paper: Paper; er
     }
     groups.push({ provider: "garuda", papers: [garudaDetailToPaper(detail)] });
     // A GARUDA article without a DOI is never resolved to one by title search.
-    if (detail.doi) {
-      await collect([
-        { provider: "crossref", load: () => crossrefByDoi(detail.doi) },
-        { provider: "openalex", load: () => openalexByDoi(detail.doi) },
-        { provider: "semantic-scholar", load: () => semanticScholarBy("DOI", detail.doi) },
-      ]);
+    const doi = detail.doi;
+    if (doi) {
+      await collect(doiLookups(doi), matchesDoi(doi), `DOI ${doi}`);
     }
   } else if (identifier.type === "arxiv") {
     // arXiv and S2 are the only lookups that can supply a DOI here. Querying
     // Crossref/OpenAlex by the arXiv id returns an unrelated record (rows=1),
     // so resolve the DOI first and use it for the bibliographic providers.
-    const preprintPapers = await collect([
-      { provider: "arxiv", load: () => arxivById(identifier.value) },
-      { provider: "semantic-scholar", load: () => semanticScholarBy("ARXIV", identifier.value) },
-    ]);
+    const arxivId = identifier.value;
+    const preprintPapers = await collect(
+      [
+        { provider: "arxiv", load: () => arxivById(arxivId) },
+        { provider: "semantic-scholar", load: () => semanticScholarBy("ARXIV", arxivId) },
+      ],
+      matchesArxiv(arxivId),
+      `arXiv ${arxivId}`
+    );
     const doi = preprintPapers.find((paper) => paper.doi)?.doi;
     if (doi) {
-      await collect([
-        { provider: "crossref", load: () => crossrefByDoi(doi) },
-        { provider: "openalex", load: () => openalexByDoi(doi) },
-      ]);
+      await collect(
+        [
+          { provider: "crossref", load: () => crossrefByDoi(doi) },
+          { provider: "openalex", load: () => openalexByDoi(doi) },
+        ],
+        matchesDoi(doi),
+        `DOI ${doi}`
+      );
     } else {
       const message = "no DOI in arXiv or Semantic Scholar response; skipped DOI-based lookup";
       errors.push({ provider: "crossref", message }, { provider: "openalex", message });
     }
   } else {
     const doi = identifier.value;
-    await collect([
-      { provider: "crossref", load: () => crossrefByDoi(doi) },
-      { provider: "openalex", load: () => openalexByDoi(doi) },
-      { provider: "semantic-scholar", load: () => semanticScholarBy("DOI", doi) },
-    ]);
+    await collect(doiLookups(doi), matchesDoi(doi), `DOI ${doi}`);
   }
 
   const papers = mergePapers(groups, { truncateAbstract: false });

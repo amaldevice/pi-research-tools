@@ -59,6 +59,12 @@ function rank(provider: string): number {
   return PROVIDER_PRIORITY[provider] ?? 99;
 }
 
+/** Caller-facing outcome plus the underlying provider promise's settlement. */
+interface BudgetedAttempt<T> {
+  result: Promise<T>;
+  runSettled: Promise<void>;
+}
+
 /**
  * Bound a provider attempt to its tiered budget. Each attempt gets its own
  * AbortController: when the deadline expires the controller aborts so the
@@ -66,48 +72,76 @@ function rank(provider: string): number {
  * attempt settles exactly once with a timeout error. A caller abort is linked
  * the same way, so work stops when the caller goes away. The timer and the
  * caller listener are cleared whenever the attempt settles first.
+ *
+ * `result` is the caller-facing outcome. `runSettled` tracks the underlying
+ * provider promise separately: retry logic uses it to avoid starting a new
+ * attempt while an aborted transport is still winding down.
  */
 function withBudget<T>(
   name: AcademicProvider,
   run: (signal: AbortSignal) => Promise<T>,
   callerSignal?: AbortSignal
-): Promise<T> {
+): BudgetedAttempt<T> {
   const ms = PROVIDER_TIMEOUT_MS[name];
   const controller = new AbortController();
-  return new Promise<T>((resolve, reject) => {
-    let settled = false;
+  let markRunSettled!: () => void;
+  const runSettled = new Promise<void>((resolve) => {
+    markRunSettled = resolve;
+  });
+
+  const result = new Promise<T>((resolve, reject) => {
+    let finished = false;
     const timer = setTimeout(onDeadline, ms);
     function onDeadline(): void {
-      if (settled) return;
-      settled = true;
+      if (finished) return;
+      finished = true;
       callerSignal?.removeEventListener("abort", onCallerAbort);
-      controller.abort(new Error(`timeout after ${ms}ms`));
-      reject(new Error(`timeout after ${ms}ms`));
+      const error = new Error(`timeout after ${ms}ms`);
+      controller.abort(error);
+      reject(error);
     }
     function onCallerAbort(): void {
-      if (settled) return;
-      settled = true;
+      if (finished) return;
+      finished = true;
       clearTimeout(timer);
       controller.abort(callerSignal?.reason);
       reject(callerSignal?.reason ?? new Error("aborted"));
     }
     function settle(done: () => void): void {
-      if (settled) return;
-      settled = true;
+      if (finished) return;
+      finished = true;
       clearTimeout(timer);
       callerSignal?.removeEventListener("abort", onCallerAbort);
       done();
     }
     if (callerSignal?.aborted) {
       onCallerAbort();
+      markRunSettled();
       return;
     }
     callerSignal?.addEventListener("abort", onCallerAbort, { once: true });
-    run(controller.signal).then(
-      (value) => settle(() => resolve(value)),
-      (error) => settle(() => reject(error))
+
+    let running: Promise<T>;
+    try {
+      running = run(controller.signal);
+    } catch (error) {
+      markRunSettled();
+      settle(() => reject(error));
+      return;
+    }
+    running.then(
+      (value) => {
+        markRunSettled();
+        settle(() => resolve(value));
+      },
+      (error) => {
+        markRunSettled();
+        settle(() => reject(error));
+      }
     );
   });
+
+  return { result, runSettled };
 }
 
 /** Only providers with a polite-pool contract get a second attempt. */
@@ -121,8 +155,14 @@ export async function runProvider(
   opts?: { signal?: AbortSignal }
 ): Promise<Paper[]> {
   const attempt = () => withBudget(name, (signal) => callProvider(name, query, numResults, { signal }), opts?.signal);
+  const first = attempt();
+  let firstRunSettled = false;
+  void first.runSettled.then(() => {
+    firstRunSettled = true;
+  });
+
   try {
-    return await attempt();
+    return await first.result;
   } catch (error) {
     if (!RETRYABLE_PROVIDERS.has(name)) throw error;
     opts?.signal?.throwIfAborted();
@@ -137,7 +177,11 @@ export async function runProvider(
       };
       opts?.signal?.addEventListener("abort", onAbort, { once: true });
     });
-    return attempt();
+    // A timed-out transport may ignore abort and keep running. Never overlap it
+    // with a retry: if it has not settled by the end of backoff, give up on the
+    // retry and surface the original failure.
+    if (!firstRunSettled) throw error;
+    return attempt().result;
   }
 }
 
