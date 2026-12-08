@@ -253,8 +253,19 @@ describe("research_tools pointer", () => {
     const registered: Array<{ name: string }> = [];
     registerExtension({ registerTool: (tool: { name: string }) => registered.push(tool) } as never);
 
-    expect(registered.filter((tool) => tool.name === "research_tools")).toEqual([
-      researchToolsPointer,
-    ]);
+    expect(registered.filter((tool) => tool.name === "research_tools")).toHaveLength(1);
+  });
+
+  it("lists tools through the host's getAllTools when the context carries none (omp)", async () => {
+    const registered: Array<typeof researchToolsPointer> = [];
+    registerExtension({
+      registerTool: (tool: typeof researchToolsPointer) => registered.push(tool),
+      getAllTools: () => [{ name: "academic_search" }, { name: "read" }],
+    } as never);
+    const pointer = registered.find((tool) => tool.name === "research_tools");
+
+    const result = await pointer!.execute("call-3", {}, undefined, undefined, {} as never);
+
+    expect(result.details).toEqual({ hidden: ["academic_search"] });
   });
 });

@@ -121,42 +121,51 @@ type PointerTool = ToolDefinition & {
  * (`prepareLoadout` + `hiddenDeclarations`): the other tools stay active and
  * callable from scripts, but their declarations are left out of requests.
  */
-const pointerDefinition = {
-  name: "research_tools",
-  label: "research_tools",
-  // pi only calls prepareLoadout for active tools.
-  defaultActive: true,
-  description:
-    "Pointer to the hidden research tools. They are NOT declared to the model — call them from a " +
-    "codemode script via tools.<name>(), e.g. await tools.academic_search({ query: '...' }). " +
-    "Call this tool only to list which research tools are currently registered.",
-  promptSnippet:
-    "Research tools are hidden from direct calls — reach them through codemode scripts (tools.<name>()). " +
-    "Call research_tools to list them.",
-  parameters: Type.Object({}),
-  prepareLoadout(loadout: Loadout, configPath?: string) {
-    const hidden = hiddenToolNames(readWebAccessToolNames(configPath));
-    const declaredNames = new Set(loadout.declared.map((tool) => tool.name));
-    const hiddenDeclarations = [...declaredNames].filter((name) => isHidden(name, hidden));
-    return hiddenDeclarations.length > 0 ? { hiddenDeclarations } : undefined;
-  },
-  async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
-    const hidden = hiddenToolNames(readWebAccessToolNames());
-    const registered = ((ctx as unknown as PointerContext).tools ?? [])
-      .map((tool) => tool.name)
-      .filter((name) => isHidden(name, hidden))
-      .sort();
-    const lines = registered.map((name) => `- ${name} → tools.${name}(...)`).join("\n");
-    return {
-      content: [
-        {
-          type: "text" as const,
-          text: `Hidden research tools (callable from codemode only):\n${lines || "(none registered)"}`,
-        },
-      ],
-      details: { hidden: registered },
-    };
-  },
-} satisfies PointerTool;
+function createPointerDefinition(listHostTools: () => Array<{ name: string }>) {
+  return {
+    name: "research_tools",
+    label: "research_tools",
+    // pi only calls prepareLoadout for active tools.
+    defaultActive: true,
+    description:
+      "Pointer to the hidden research tools. They are NOT declared to the model — call them from a " +
+      "codemode script via tools.<name>(), e.g. await tools.academic_search({ query: '...' }). " +
+      "Call this tool only to list which research tools are currently registered.",
+    promptSnippet:
+      "Research tools are hidden from direct calls — reach them through codemode scripts (tools.<name>()). " +
+      "Call research_tools to list them.",
+    parameters: Type.Object({}),
+    prepareLoadout(loadout: Loadout, configPath?: string) {
+      const hidden = hiddenToolNames(readWebAccessToolNames(configPath));
+      const declaredNames = new Set(loadout.declared.map((tool) => tool.name));
+      const hiddenDeclarations = [...declaredNames].filter((name) => isHidden(name, hidden));
+      return hiddenDeclarations.length > 0 ? { hiddenDeclarations } : undefined;
+    },
+    async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
+      const hidden = hiddenToolNames(readWebAccessToolNames());
+      // pi puts the tool list on ctx; omp does not, so ask the host API instead.
+      const registered = ((ctx as unknown as PointerContext).tools ?? listHostTools())
+        .map((tool) => tool.name)
+        .filter((name) => isHidden(name, hidden))
+        .sort();
+      const lines = registered.map((name) => `- ${name} → tools.${name}(...)`).join("\n");
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: `Hidden research tools (callable from codemode only):\n${lines || "(none registered)"}`,
+          },
+        ],
+        details: { hidden: registered },
+      };
+    },
+  } satisfies PointerTool;
+}
 
-export const researchToolsPointer = defineTool(pointerDefinition) as unknown as PointerTool;
+export function createResearchToolsPointer(
+  listHostTools: () => Array<{ name: string }> = () => [],
+): PointerTool {
+  return defineTool(createPointerDefinition(listHostTools)) as unknown as PointerTool;
+}
+
+export const researchToolsPointer = createResearchToolsPointer();
