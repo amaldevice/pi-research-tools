@@ -210,6 +210,24 @@ describe("input errors", () => {
   }
 });
 
+describe("inherited object-property names", () => {
+  const inherited = ["toString", "constructor", "__proto__", "hasOwnProperty", "valueOf"];
+  for (const name of inherited) {
+    it(`${name} -> exit 2 Unknown command, no tool execution`, async () => {
+      const tools = toolsWith();
+      const out = await runCli([name], tools);
+
+      expect(out.exitCode).toBe(2);
+      expect(out.stdout).toBe("");
+      expect(out.stderr).toMatch(/Unknown command/);
+      expect(out.stderr).toContain("pi-research --help");
+      for (const tool of Object.values(tools)) {
+        expect(tool.execute).not.toHaveBeenCalled();
+      }
+    });
+  }
+});
+
 describe("no network", () => {
   it("uses only injected tools and never calls global fetch", async () => {
     const fetchSpy = vi.fn(() => {
