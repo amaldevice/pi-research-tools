@@ -9,7 +9,7 @@ const SELECT = "id,title,doi,publication_year,cited_by_count,authorships,abstrac
 
 export async function openalexSearch(
   query: string,
-  opts: { numResults?: number }
+  opts: { numResults?: number; signal?: AbortSignal }
 ): Promise<Paper[]> {
   const url = new URL(OPENALEX_API);
   url.searchParams.set("search", query);
@@ -18,9 +18,11 @@ export async function openalexSearch(
   const apiKey = process.env.OPENALEX_API_KEY;
   if (apiKey) url.searchParams.set("api_key", apiKey);
 
+  const timeoutSignal = AbortSignal.timeout(PROVIDER_TIMEOUT_MS.openalex);
+  const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutSignal]) : timeoutSignal;
   const res = await fetch(url.toString(), {
     headers: { Accept: "application/json" },
-    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS.openalex),
+    signal,
   });
   if (!res.ok) throw new Error(`OpenAlex ${res.status}`);
 

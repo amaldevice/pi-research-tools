@@ -60,20 +60,54 @@ function rank(provider: string): number {
 }
 
 /**
- * Bound a provider to its tiered budget. The race makes a stalled provider surface
- * as a timeout error even when fetch ignores the AbortSignal it was given.
+ * Bound a provider attempt to its tiered budget. Each attempt gets its own
+ * AbortController: when the deadline expires the controller aborts so the
+ * active fetch stops instead of running invisibly past the timeout, and the
+ * attempt settles exactly once with a timeout error. A caller abort is linked
+ * the same way, so work stops when the caller goes away. The timer and the
+ * caller listener are cleared whenever the attempt settles first.
  */
-async function withBudget<T>(name: AcademicProvider, run: () => Promise<T>): Promise<T> {
+function withBudget<T>(
+  name: AcademicProvider,
+  run: (signal: AbortSignal) => Promise<T>,
+  callerSignal?: AbortSignal
+): Promise<T> {
   const ms = PROVIDER_TIMEOUT_MS[name];
-  let timer: ReturnType<typeof setTimeout>;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`timeout after ${ms}ms`)), ms);
+  const controller = new AbortController();
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(onDeadline, ms);
+    function onDeadline(): void {
+      if (settled) return;
+      settled = true;
+      callerSignal?.removeEventListener("abort", onCallerAbort);
+      controller.abort(new Error(`timeout after ${ms}ms`));
+      reject(new Error(`timeout after ${ms}ms`));
+    }
+    function onCallerAbort(): void {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      controller.abort(callerSignal?.reason);
+      reject(callerSignal?.reason ?? new Error("aborted"));
+    }
+    function settle(done: () => void): void {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      callerSignal?.removeEventListener("abort", onCallerAbort);
+      done();
+    }
+    if (callerSignal?.aborted) {
+      onCallerAbort();
+      return;
+    }
+    callerSignal?.addEventListener("abort", onCallerAbort, { once: true });
+    run(controller.signal).then(
+      (value) => settle(() => resolve(value)),
+      (error) => settle(() => reject(error))
+    );
   });
-  try {
-    return await Promise.race([run(), deadline]);
-  } finally {
-    clearTimeout(timer!);
-  }
 }
 
 /** Only providers with a polite-pool contract get a second attempt. */
@@ -83,14 +117,26 @@ const RETRY_BACKOFF_MS = 1000;
 export async function runProvider(
   name: AcademicProvider,
   query: string,
-  numResults?: number
+  numResults?: number,
+  opts?: { signal?: AbortSignal }
 ): Promise<Paper[]> {
-  const attempt = () => withBudget(name, () => callProvider(name, query, numResults));
+  const attempt = () => withBudget(name, (signal) => callProvider(name, query, numResults, { signal }), opts?.signal);
   try {
     return await attempt();
   } catch (error) {
     if (!RETRYABLE_PROVIDERS.has(name)) throw error;
-    await new Promise<void>((resolve) => setTimeout(resolve, RETRY_BACKOFF_MS));
+    opts?.signal?.throwIfAborted();
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        opts?.signal?.removeEventListener("abort", onAbort);
+        resolve();
+      }, RETRY_BACKOFF_MS);
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(opts?.signal?.reason ?? error);
+      };
+      opts?.signal?.addEventListener("abort", onAbort, { once: true });
+    });
     return attempt();
   }
 }
@@ -145,11 +191,12 @@ export function mergePapers(groups: ProviderPapers[], opts: MergePapersOptions =
 export async function academicSearch(
   query: string,
   numResults = 5,
-  provider?: AcademicProvider | "auto"
+  provider?: AcademicProvider | "auto",
+  opts?: { signal?: AbortSignal }
 ): Promise<AcademicSearchPayload> {
   const names = attemptedProviders(provider);
   const settled = await Promise.allSettled(
-    names.map((name) => runProvider(name, query, numResults))
+    names.map((name) => runProvider(name, query, numResults, opts))
   );
 
   const groups: ProviderPapers[] = [];

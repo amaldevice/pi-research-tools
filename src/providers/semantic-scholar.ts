@@ -9,16 +9,18 @@ const FIELDS = "title,abstract,url,year,venue,authors,externalIds,openAccessPdf,
 
 export async function semanticScholarSearch(
   query: string,
-  opts: { numResults?: number }
+  opts: { numResults?: number; signal?: AbortSignal }
 ): Promise<Paper[]> {
   const url = new URL(S2_API);
   url.searchParams.set("query", query);
   url.searchParams.set("limit", String(opts.numResults ?? 5));
   url.searchParams.set("fields", FIELDS);
 
+  const timeoutSignal = AbortSignal.timeout(PROVIDER_TIMEOUT_MS["semantic-scholar"]);
+  const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutSignal]) : timeoutSignal;
   const res = await fetch(url.toString(), {
     headers: { Accept: "application/json" },
-    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS["semantic-scholar"]),
+    signal,
   });
   if (!res.ok) {
     if (res.status === 429) throw new Error("Semantic Scholar rate limit (429)");
