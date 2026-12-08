@@ -29,6 +29,7 @@ const citationByFormat: Record<Format, string> = {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("cite tool", () => {
@@ -39,9 +40,11 @@ describe("cite tool", () => {
 
     const result = await citeTool.execute("call-1", { id: "10.1145/3368089.3409742", format });
 
-    expect(fetchMock).toHaveBeenCalledWith("https://doi.org/10.1145%2F3368089.3409742", {
-      headers: { Accept: accept },
-    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://doi.org/10.1145%2F3368089.3409742",
+      expect.objectContaining({ headers: { Accept: accept } })
+    );
+    expect(fetchMock.mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal);
     expect(result.content).toEqual([{ type: "text", text: citation }]);
     expect(result.structuredContent).toEqual({ id: "10.1145/3368089.3409742", format, citation });
     expect(Value.Check(citeTool.outputSchema, result.structuredContent)).toBe(true);
@@ -57,9 +60,10 @@ describe("cite tool", () => {
 
       const result = await citeTool.execute("call-1", { id, format: "bibtex" });
 
-      expect(fetchMock).toHaveBeenCalledWith("https://doi.org/10.5281%2Fzenodo.7667476", {
-        headers: { Accept: "application/x-bibtex" },
-      });
+      expect(fetchMock).toHaveBeenCalledWith(
+        "https://doi.org/10.5281%2Fzenodo.7667476",
+        expect.objectContaining({ headers: { Accept: "application/x-bibtex" } })
+      );
       expect(result.structuredContent).toEqual({ id, format: "bibtex", citation: citationByFormat.bibtex });
     }
   );
@@ -72,6 +76,57 @@ describe("cite tool", () => {
 
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("10.1234/nope");
+    expect(result.structuredContent).toBeUndefined();
+  });
+
+  it("settles a stalled request as a tool error at the deadline", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(
+      (_url: unknown, options?: { signal?: AbortSignal }) =>
+        new Promise<never>((_resolve, reject) => {
+          options?.signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("The operation was aborted.", "TimeoutError")),
+            { once: true }
+          );
+        })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const pending = citeTool.execute("call-1", { id: "10.1145/3368089.3409742", format: "apa" });
+    const result = await vi.advanceTimersByTimeAsync(6000).then(() => pending);
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("10.1145/3368089.3409742");
+    expect(result.structuredContent).toBeUndefined();
+  });
+
+  it("returns a tool error when the network request fails", async () => {
+    const fetchMock = vi.fn(async () => {
+      throw new Error("network down");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await citeTool.execute("call-1", { id: "10.1145/3368089.3409742", format: "apa" });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("10.1145/3368089.3409742");
+    expect(result.structuredContent).toBeUndefined();
+  });
+
+  it("returns a tool error when reading the response body fails", async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      text: async () => {
+        throw new Error("body boom");
+      },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await citeTool.execute("call-1", { id: "10.1145/3368089.3409742", format: "apa" });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("10.1145/3368089.3409742");
     expect(result.structuredContent).toBeUndefined();
   });
 
