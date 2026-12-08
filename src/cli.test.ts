@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runCli, type ToolMap, type ToolResult } from "./cli.js";
+import { downloadPaperTool } from "./tools/download-paper.js";
 
 /** A fake tool that records its arguments and returns a fixed result. */
 function fakeTool(result: Partial<ToolResult> = {}) {
@@ -226,6 +227,29 @@ describe("inherited object-property names", () => {
       }
     });
   }
+});
+
+describe("download failures", () => {
+  it("a failed download has empty stdout, an error on stderr, and exit 1", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 404 })));
+    const out = await runCli(
+      ["download", "2301.12345"],
+      toolsWith({ download: downloadPaperTool as unknown as ToolMap["download"] })
+    );
+
+    expect(out.stdout).toBe("");
+    expect(out.stderr).toBe("Error: arXiv 404: paper not found\n");
+    expect(out.exitCode).toBe(1);
+  });
+
+  it("a successful download prints the destination path to stdout and exits 0", async () => {
+    const download = fakeTool({ content: [{ type: "text", text: "Downloaded to: /tmp/arxiv/2301.12345.pdf" }] });
+    const out = await runCli(["download", "2301.12345"], toolsWith({ download }));
+
+    expect(out.stdout).toBe("Downloaded to: /tmp/arxiv/2301.12345.pdf\n");
+    expect(out.stderr).toBe("");
+    expect(out.exitCode).toBe(0);
+  });
 });
 
 describe("no network", () => {
