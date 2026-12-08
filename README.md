@@ -28,14 +28,14 @@ reads, `structuredContent` is the Payload a codemode script reads. `details` is 
 The same seven tools without a pi runtime:
 
 ```bash
-npm run research -- search "retrieval augmented generation" --num-results 5
-npm run research -- cite 10.1145/3368089.3409742 --format apa --json
-npm run research -- hf Qwen3 --type model
+pi-research search "retrieval augmented generation" --num-results 5
+pi-research cite 10.1145/3368089.3409742 --format apa --json
+pi-research hf Qwen3 --type model
 ```
 
-`pi-research --help` lists every subcommand and flag; after `npm link`, the binary is `pi-research`.
-`--json` prints the Payload instead of the Rendering. Results go to stdout, errors to stderr.
-Exit codes: `0` success, `1` tool or runtime error, `2` usage error.
+`pi-research --help` lists every subcommand and flag. `--json` prints the Payload instead of the
+Rendering. Results go to stdout, errors to stderr. Exit codes: `0` success, `1` tool or runtime
+error, `2` usage error.
 
 ## Configuration
 
@@ -50,15 +50,57 @@ Renamed pi-web-access tools stay hidden: the pointer reads its config file, incl
 
 ## Install
 
-```bash
-pi install git:github.com/amaldevice/pi-research-tools
-```
+Requires Node 22 or newer for the CLI. Pi brings its own runtime.
 
-Or try without installing:
+### In pi
 
 ```bash
-pi -e /path/to/pi-research-tools
+pi install git:github.com/amaldevice/pi-research-tools        # personal, all projects
+pi install git:github.com/amaldevice/pi-research-tools -l     # this project only
+pi install git:github.com/amaldevice/pi-research-tools@v0.1.0 # pinned release
+pi -e git:github.com/amaldevice/pi-research-tools             # try once, no install
 ```
+
+Check with `pi list`. Update with `pi update --extensions`; remove with
+`pi remove git:github.com/amaldevice/pi-research-tools`. Once published to npm, `pi install npm:pi-research-tools`
+works the same way. In [oh-my-pi](https://github.com/can1357/oh-my-pi), load the same package
+directory with `omp -e <path>` or list it under `extensions` in `~/.omp/agent/config.yml`.
+
+### CLI (any agent with a shell tool)
+
+```bash
+# From the release tarball
+npm install -g https://github.com/amaldevice/pi-research-tools/releases/download/v0.1.0/pi-research-tools-0.1.0.tgz
+
+# From npm, once published
+npm install -g pi-research-tools
+
+# From a clone
+git clone https://github.com/amaldevice/pi-research-tools && cd pi-research-tools
+npm ci && npm run build && npm link
+```
+
+Check with `pi-research --help`. The npm and tarball installs ship a bundled `dist/cli.mjs`; a clone
+without `npm run build` runs the TypeScript sources instead.
+
+### Skill for Claude Code, Codex, Kiro and other agents
+
+Agents learn the CLI from `skills/pi-research/SKILL.md`, an [Agent Skills](https://agentskills.io)
+file. Copy the folder to the directory your agent reads:
+
+| Agent | Personal | Project |
+|---|---|---|
+| Claude Code | `~/.claude/skills/pi-research/` | `.claude/skills/pi-research/` |
+| Codex | `~/.agents/skills/pi-research/` | `.agents/skills/pi-research/` |
+| Kiro | `~/.kiro/skills/pi-research/` (CLI 3.7.1+ also reads `~/.agents/skills/`) | `.kiro/skills/pi-research/` |
+
+```bash
+SKILL="$(npm root -g)/pi-research-tools/skills/pi-research"
+mkdir -p ~/.agents/skills && cp -R "$SKILL" ~/.agents/skills/
+```
+
+Inside a clone of this repository, `.agents/skills/` and `.claude/skills/` already link to the skill.
+Pi needs no skill: the tools are registered directly.
 
 ## Verify
 

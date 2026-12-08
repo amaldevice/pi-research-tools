@@ -1,19 +1,66 @@
 {
   "name": "pi-research-tools",
   "version": "0.1.0",
+  "license": "MIT",
+  "author": "amaldevice",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/amaldevice/pi-research-tools.git"
+  },
+  "homepage": "https://github.com/amaldevice/pi-research-tools#readme",
+  "bugs": {
+    "url": "https://github.com/amaldevice/pi-research-tools/issues"
+  },
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "research",
+    "academic",
+    "arxiv",
+    "openalex",
+    "crossref",
+    "semantic-scholar",
+    "cli"
+  ],
   "description": "Academic research tools for pi: paper search across arXiv, Semantic Scholar, OpenAlex, GARUDA, and IEEE, plus GARUDA detail and arXiv PDF download",
   "type": "module",
-  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "src",
+    "!src/**/*.test.ts",
+    "!src/smoke.ts",
+    "!src/providers/fixtures",
+    "skills",
+    "LICENSE",
+    "README.md"
+  ],
   "bin": {
     "pi-research": "bin/pi-research.mjs"
   },
   "pi": {
-    "extensions": ["src/index.ts"]
+    "extensions": [
+      "src/index.ts"
+    ]
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
     "@earendil-works/pi-coding-agent": "*",
     "typebox": "*"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-ai": {
+      "optional": true
+    },
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    },
+    "typebox": {
+      "optional": true
+    }
   },
   "scripts": {
     "test": "vitest run",
@@ -25,10 +72,13 @@
     "fmt:check": "oxfmt --check",
     "typecheck": "tsrs --noEmit",
     "typecheck:tsc": "tsc --noEmit",
-    "check": "npm run lint && npm run lint:type-aware && npm run fmt:check && npm run typecheck && npm run typecheck:tsc && npm test"
+    "check": "npm run lint && npm run lint:type-aware && npm run fmt:check && npm run typecheck && npm run typecheck:tsc && npm test",
+    "build": "node scripts/build-cli.mjs",
+    "prepack": "npm run build"
   },
   "devDependencies": {
     "@types/node": "26.6.11",
+    "esbuild": "0.28.2",
     "oxfmt": "0.82.0",
     "oxlint": "1.97.0",
     "tsrs": "7.1.0-rc.1",
