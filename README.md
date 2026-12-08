@@ -1,141 +1,108 @@
 # pi-research-tools
 
-Academic research tools for [pi](https://github.com/earendil-works/pi-coding-agent), with a standalone CLI.
-
-## Tool surface
-
-`research_tools` is the only research tool declared to the model. It is a pointer: call it to list
-what is currently registered. The seven tools below stay registered and callable from codemode
-scripts; their declarations — and pi-web-access's — are left out of main-context requests by the
-pointer's `prepareLoadout` hook.
-
-| Tool | What it answers |
-|---|---|
-| `academic_search` | Fan-out over six Providers (arXiv, Semantic Scholar, OpenAlex, Crossref, GARUDA, IEEE) with a per-field Paper merge and explicit Partial failure. |
-| `paper_detail` | Resolve a DOI, arXiv id, GARUDA id/URL, or paper URL into one full Paper. |
-| `download_paper` | arXiv PDF into `~/Downloads/arxiv/`. |
-| `cite` | A DOI formatted in APA, IEEE, Vancouver, Chicago, Harvard, BibTeX, RIS, or CSL-JSON. |
-| `snowball` | One hop backward through Crossref references and forward through OpenAlex citations. |
-| `alpha_search` | alphaXiv search outside the fan-out, in five selectable modes. |
-| `hf_search` | HuggingFace models, datasets, and spaces. |
-| `research_tools` | The pointer itself. Parameters `{}`, text content, no Payload. |
-
-Every data tool except `download_paper` returns two channels: `content` is the Rendering the model
-reads, `structuredContent` is the Payload a codemode script reads. `details` is the TUI channel.
-
-## CLI
-
-The same seven tools without a pi runtime:
-
-```bash
-pi-research search "retrieval augmented generation" --num-results 5
-pi-research cite 10.1145/3368089.3409742 --format apa --json
-pi-research hf Qwen3 --type model
-```
-
-`pi-research --help` lists every subcommand and flag. `--json` prints the Payload instead of the
-Rendering. Results go to stdout, errors to stderr. Exit codes: `0` success, `1` tool or runtime
-error, `2` usage error.
-
-## Configuration
-
-Every Provider works keyless. Optional environment variables raise limits:
-
-- `CROSSREF_MAILTO` — your email; moves Crossref into its polite pool.
-- `OPENALEX_API_KEY` — free key; raises the daily budget and request rate.
-- `HF_TOKEN` — sent to HuggingFace when present; public search works without it.
-
-Renamed pi-web-access tools stay hidden: the pointer reads its config file, including
-`PI_CODING_AGENT_DIR` and `XDG_CONFIG_HOME` locations.
+Academic paper research for coding agents. Searches arXiv, Semantic Scholar, OpenAlex, Crossref, GARUDA and IEEE in one call, resolves a DOI or arXiv id into one record, and formats citations. It ships as a [pi](https://github.com/earendil-works/pi) extension and as a `pi-research` CLI that any agent with a shell tool can run.
 
 ## Install
 
-Requires Node 22 or newer for the CLI. Pi brings its own runtime.
+Pick the row that matches your agent.
 
-### In pi
+| You use | Install |
+|---|---|
+| pi | `pi install git:github.com/amaldevice/pi-research-tools` |
+| oh-my-pi (omp) | clone the repo, then `omp -e <path-to-clone>` |
+| Claude Code, Codex, Kiro, any shell-capable agent | CLI, then the skill (below) |
+
+### pi
 
 ```bash
-pi install git:github.com/amaldevice/pi-research-tools        # personal, all projects
+pi install git:github.com/amaldevice/pi-research-tools        # all projects
 pi install git:github.com/amaldevice/pi-research-tools -l     # this project only
-pi install git:github.com/amaldevice/pi-research-tools@v0.1.0 # pinned release
-pi -e git:github.com/amaldevice/pi-research-tools             # try once, no install
+pi install git:github.com/amaldevice/pi-research-tools@v0.1.0 # pin a release tag
+pi -e git:github.com/amaldevice/pi-research-tools             # one session, nothing saved
 ```
 
-Check with `pi list`. Update with `pi update --extensions`; remove with
-`pi remove git:github.com/amaldevice/pi-research-tools`. Once published to npm, `pi install npm:pi-research-tools`
-works the same way. In [oh-my-pi](https://github.com/can1357/oh-my-pi), load the same package
-directory with `omp -e <path>` or list it under `extensions` in `~/.omp/agent/config.yml`.
+`pi list` shows the install. `pi update --extensions` updates it. `pi remove git:github.com/amaldevice/pi-research-tools` removes it.
 
-### CLI (any agent with a shell tool)
+### CLI
+
+Needs Node 22 or newer.
 
 ```bash
-# From the release tarball
-npm install -g https://github.com/amaldevice/pi-research-tools/releases/download/v0.1.0/pi-research-tools-0.1.0.tgz
-
-# From npm, once published
-npm install -g pi-research-tools
-
-# From a clone
-git clone https://github.com/amaldevice/pi-research-tools && cd pi-research-tools
-npm ci && npm run build && npm link
+npm install -g https://github.com/amaldevice/pi-research-tools/releases/latest/download/pi-research-tools.tgz
+pi-research --help
 ```
 
-Check with `pi-research --help`. The npm and tarball installs ship a bundled `dist/cli.mjs`; a clone
-without `npm run build` runs the TypeScript sources instead.
+Build from a clone instead: `git clone` the repo, then `npm ci && npm run build && npm link`.
 
-### Skill for Claude Code, Codex, Kiro and other agents
+### Skill
 
-Agents learn the CLI from `skills/pi-research/SKILL.md`, an [Agent Skills](https://agentskills.io)
-file. Copy the folder to the directory your agent reads:
+The skill, `skills/pi-research/SKILL.md`, teaches an agent when and how to call `pi-research`. Copy its folder to where your agent reads skills:
 
 | Agent | Personal | Project |
 |---|---|---|
 | Claude Code | `~/.claude/skills/pi-research/` | `.claude/skills/pi-research/` |
 | Codex | `~/.agents/skills/pi-research/` | `.agents/skills/pi-research/` |
-| Kiro | `~/.kiro/skills/pi-research/` (CLI 3.7.1+ also reads `~/.agents/skills/`) | `.kiro/skills/pi-research/` |
+| Kiro | `~/.kiro/skills/pi-research/`, or `~/.agents/skills/` on CLI 3.7.1+ | `.kiro/skills/pi-research/` |
 
 ```bash
-SKILL="$(npm root -g)/pi-research-tools/skills/pi-research"
-mkdir -p ~/.agents/skills && cp -R "$SKILL" ~/.agents/skills/
+mkdir -p ~/.agents/skills
+cp -R "$(npm root -g)/pi-research-tools/skills/pi-research" ~/.agents/skills/
 ```
 
-Inside a clone of this repository, `.agents/skills/` and `.claude/skills/` already link to the skill.
-Pi needs no skill: the tools are registered directly.
+pi and omp register the tools directly and need no skill.
 
-## Verify
+## Use
 
-`npm test` runs the offline suite. Every `fetch` is stubbed, so it consumes no provider quota.
+```bash
+pi-research search "retrieval augmented generation" --num-results 5
+pi-research cite 10.1145/3368089.3409742 --format apa
+pi-research hf Qwen3 --type model
+```
 
-`npm run smoke` is the manual live check: it calls each of the six `academic_search` Providers once
-with a fixed query and exits non-zero on any failure. It stays out of `npm test` because the arXiv
-throttle and OpenAlex's daily budget make repeated automated runs a violation, not a test.
+`pi-research --help` lists every subcommand and flag. Add `--json` for the Payload. Results go to stdout and errors to stderr. Exit codes: `0` success, `1` tool or runtime error, `2` usage error.
 
-## Development checks
+## Tools
 
-`npm run check` runs the full offline gate:
+| Tool | What it answers |
+|---|---|
+| `academic_search` | Fan-out over six Providers with a per-field Paper merge and explicit Partial failure. |
+| `paper_detail` | A DOI, arXiv id, GARUDA id or URL, or paper URL resolved into one full Paper. |
+| `download_paper` | An arXiv PDF saved to `~/Downloads/arxiv/`. |
+| `cite` | A DOI formatted as APA, IEEE, Vancouver, Chicago, Harvard, BibTeX, RIS, or CSL-JSON. |
+| `snowball` | One hop backward through Crossref references and forward through OpenAlex citations. |
+| `alpha_search` | alphaXiv search, outside the fan-out, in five modes. |
+| `hf_search` | HuggingFace models, datasets, and spaces. |
+| `research_tools` | A pointer that lists the tools above. |
 
-- `oxlint` and type-aware `oxlint` (using `tsrs`)
-- `oxfmt --check`
-- `tsrs --noEmit` and stable TypeScript 7 `tsc --noEmit`
-- `vitest run`
+Every data tool except `download_paper` returns a Rendering in `content` (what the model reads) and a Payload in `structuredContent` (what a script reads). `details` feeds the pi TUI.
 
-Use `npm run fmt` to write formatting, `npm run lint` for linting alone, and `npm run typecheck` for
-the Rust typecheck. `npm run typecheck:tsc` runs the stable TypeScript compiler as a cross-check.
+The CLI exposes the first seven tools. In pi with codemode, `research_tools` is the only research tool declared to the model; the other seven stay callable from codemode scripts as `tools.<name>()`. Without codemode nothing calls the hiding hook, so pi and omp declare all eight directly.
+
+## Configuration
+
+Every Provider works without keys. These environment variables raise limits:
+
+- `CROSSREF_MAILTO`: your email; moves Crossref into its polite pool.
+- `OPENALEX_API_KEY`: a free key; raises the daily budget and request rate.
+- `HF_TOKEN`: sent to HuggingFace when set.
+
+## Develop
+
+`npm run check` is the full offline gate: lint, format, two typechecks, tests. Every `fetch` in the tests is stubbed, so the suite uses no provider quota.
+
+`npm run smoke` is the live check, one call to each of the six `academic_search` Providers. Run it by hand only: arXiv's throttle and OpenAlex's daily budget make repeated automated runs a violation.
+
+Release steps for maintainers: `docs/releasing.md`.
 
 ## Reference
 
-Pointers for agents. Each line names the material and the branch that reaches it.
+Each line names the material and the branch that reaches it.
 
-- **Paper, Payload, Rendering** — record fields and the three output channels: `docs/tool-contracts.md`,
-  `docs/adr/0001-tool-output-contract.md`. Reach when changing parameters, output schemas, or rendering.
-- **Fan-out, Partial failure** — provider precedence, throttle, timeouts, retry, and `isError`:
-  `docs/adr/0002-fanout-policy.md`, `docs/adr/0003-paper-detail-merge.md`, `src/search.ts`,
-  `src/fanout.ts`, `src/providers/registry.ts`. Reach when changing search or detail behaviour.
-- **Snowball** — the Crossref/OpenAlex split and the DOI gap: `docs/research/crossref-scope.md`,
-  `src/tools/snowball.ts`.
-- **Provider, alphaXiv, HuggingFace** — keyless endpoints and why two stay outside the fan-out:
-  `docs/research/alphaxiv-integration.md`, `src/providers/`. Reach when adding or changing a Provider.
-- **Tool surface** — pointer, hiding, and the config reader: `src/tools/research-tools.ts`.
-- **CLI** — parsing and output policy: `src/cli.ts`, `src/cli-main.ts`, `bin/pi-research.mjs`;
-  flag list from `pi-research --help`.
-- **Vocabulary** — terms and their avoid-lists: `GLOSSARY.md`. Reach before naming a field or tool.
+- **Paper, Payload, Rendering**: `docs/tool-contracts.md`, `docs/adr/0001-tool-output-contract.md`. Reach when changing parameters, output schemas, or rendering.
+- **Fan-out, Partial failure**: `docs/adr/0002-fanout-policy.md`, `docs/adr/0003-paper-detail-merge.md`, `src/search.ts`, `src/providers/registry.ts`. Reach when changing search or detail behaviour.
+- **Snowball**: `docs/research/crossref-scope.md`, `src/tools/snowball.ts`. Reach for the Crossref/OpenAlex split and the DOI gap.
+- **Provider, alphaXiv, HuggingFace**: `docs/research/alphaxiv-integration.md`, `src/providers/`. Reach when adding or changing a Provider.
+- **Tool surface**: `src/tools/research-tools.ts`. Reach for the pointer, the hiding hook, and the pi-web-access config reader.
+- **CLI and bundle**: `src/cli.ts`, `bin/pi-research.mjs`, `scripts/build-cli.mjs`. Reach when changing parsing, output policy, or what the bundle contains.
+- **Agent skill**: `skills/pi-research/SKILL.md`. Reach when the CLI's flags or failure modes change.
+- **Vocabulary**: `GLOSSARY.md`. Reach before naming a field or tool.
