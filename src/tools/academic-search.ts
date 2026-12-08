@@ -29,7 +29,7 @@ export const academicSearchTool = {
   }),
   async execute(_toolCallId: string, params: { query: string; numResults?: number; provider?: "auto" | AcademicProvider }) {
     const payload = await academicSearch(params.query, params.numResults ?? 5, params.provider);
-    const { isError } = gradeFanout(payload);
+    const { isError } = gradeFanout(payload, params.provider);
     const warning = !isError && payload.errors.length > 0
       ? `Warning: ${payload.errors.length} provider(s) failed; results may be incomplete.\n`
       : "";
