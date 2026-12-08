@@ -8,43 +8,33 @@ import { PROVIDER_TIMEOUT_MS } from "./timeouts.js";
 export const ARXIV_API = "http://export.arxiv.org/api/query";
 const MIN_INTERVAL_MS = 3000;
 
-/** Reserved time of the most recent request, including queued ones. */
+/** Start time of the most recent request that actually reached arXiv. */
 let lastRequestAt: number | undefined;
-/** Tail of the serialized slot queue; each waiter releases the next in turn. */
-let queueTail: Promise<void> = Promise.resolve();
+/** FIFO of callers waiting for a request slot. */
+const slotWaiters: SlotWaiter[] = [];
+let drainingSlots = false;
 
 /** Test-only: forget the throttle's state so offline tests stay fast. */
 export function resetArxivThrottle(): void {
   lastRequestAt = undefined;
-  queueTail = Promise.resolve();
+  slotWaiters.length = 0;
+  drainingSlots = false;
 }
 
 function abortReason(signal: AbortSignal): unknown {
   return signal.reason ?? new DOMException("aborted", "AbortError");
 }
 
-/** Wait for the previous queue entry, but let this caller abandon immediately. */
-function waitForTurn(turn: Promise<void>, signal?: AbortSignal | null): Promise<void> {
-  if (!signal) return turn;
-  if (signal.aborted) return Promise.reject(abortReason(signal));
-  return new Promise<void>((resolve, reject) => {
-    const onAbort = () => {
-      cleanup();
-      reject(abortReason(signal));
-    };
-    const cleanup = () => signal.removeEventListener("abort", onAbort);
-    signal.addEventListener("abort", onAbort, { once: true });
-    turn.then(
-      () => {
-        cleanup();
-        resolve();
-      },
-      (error) => {
-        cleanup();
-        reject(error);
-      }
-    );
-  });
+interface SlotWaiter {
+  signal?: AbortSignal | null;
+  resolve: () => void;
+  reject: (reason: unknown) => void;
+  cleanup: () => void;
+}
+
+function removeWaiter(waiter: SlotWaiter): void {
+  const index = slotWaiters.indexOf(waiter);
+  if (index >= 0) slotWaiters.splice(index, 1);
 }
 
 function delay(ms: number, signal?: AbortSignal | null): Promise<void> {
@@ -64,33 +54,57 @@ function delay(ms: number, signal?: AbortSignal | null): Promise<void> {
 }
 
 /**
- * Serialize callers through a queue. Cancelling a waiter removes its turn
- * instead of leaving a reserved hole, so later callers move up without ever
- * reducing the three-second spacing between actual requests.
+ * Grant request slots in FIFO order. A single drain loop owns the wait between
+ * slots, so removing a cancelled waiter cannot let later callers bypass an
+ * earlier one or collapse the three-second spacing between actual requests.
  */
-async function waitForSlot(signal?: AbortSignal | null): Promise<void> {
-  signal?.throwIfAborted();
-
-  let release!: () => void;
-  const turn = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const previous = queueTail;
-  queueTail = turn;
-
+async function drainSlots(): Promise<void> {
+  if (drainingSlots) return;
+  drainingSlots = true;
   try {
-    await waitForTurn(previous, signal);
-    signal?.throwIfAborted();
+    while (slotWaiters.length > 0) {
+      const waiter = slotWaiters[0];
+      try {
+        const now = Date.now();
+        const wait =
+          lastRequestAt === undefined ? 0 : Math.max(0, lastRequestAt + MIN_INTERVAL_MS - now);
+        if (wait > 0) await delay(wait, waiter.signal);
+        if (waiter.signal?.aborted) throw abortReason(waiter.signal);
 
-    const now = Date.now();
-    const wait = lastRequestAt === undefined ? 0 : Math.max(0, lastRequestAt + MIN_INTERVAL_MS - now);
-    if (wait > 0) await delay(wait, signal);
-    signal?.throwIfAborted();
-
-    lastRequestAt = Date.now();
+        lastRequestAt = Date.now();
+        removeWaiter(waiter);
+        waiter.cleanup();
+        waiter.resolve();
+      } catch (error) {
+        removeWaiter(waiter);
+        waiter.cleanup();
+        waiter.reject(error);
+      }
+    }
   } finally {
-    release();
+    drainingSlots = false;
   }
+}
+
+function waitForSlot(signal?: AbortSignal | null): Promise<void> {
+  if (signal?.aborted) return Promise.reject(abortReason(signal));
+
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      removeWaiter(waiter);
+      waiter.cleanup();
+      reject(abortReason(signal!));
+    };
+    const waiter: SlotWaiter = {
+      signal,
+      resolve,
+      reject,
+      cleanup: () => signal?.removeEventListener("abort", onAbort),
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    slotWaiters.push(waiter);
+    void drainSlots();
+  });
 }
 
 /**

@@ -93,4 +93,43 @@ describe("arxiv cancelled queue entries (#34)", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     await next;
   });
+
+  it("does not let a later caller bypass an earlier waiter when a middle caller cancels", async () => {
+    vi.useFakeTimers();
+    const fetchTimes: number[] = [];
+    const fetchedQueries: string[] = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      fetchTimes.push(Date.now());
+      fetchedQueries.push(new URL(String(input)).searchParams.get("search_query") ?? "");
+      return new Response(FEED);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    // P takes the immediate slot. A then waits for the next one, with B and C
+    // queued behind it.
+    const p = arxivSearch("P-first", {});
+    await vi.advanceTimersByTimeAsync(1);
+    const start = fetchTimes[0];
+    await vi.advanceTimersByTimeAsync(999);
+
+    const a = arxivSearch("A-second", {});
+    const canceller = new AbortController();
+    const b = arxivSearch("B-cancelled", { signal: canceller.signal });
+    const c = arxivSearch("C-third", {});
+    const bSettled = expect(b).rejects.toThrow("caller went away");
+    await vi.advanceTimersByTimeAsync(1);
+
+    canceller.abort(new Error("caller went away"));
+    await bSettled;
+
+    // A keeps its t=3000 slot. C must wait for A, then take t=6000.
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(fetchedQueries).toEqual(["all:P-first", "all:A-second"]);
+
+    await vi.advanceTimersByTimeAsync(3000);
+    await Promise.all([p, a, c]);
+
+    expect(fetchedQueries).toEqual(["all:P-first", "all:A-second", "all:C-third"]);
+    expect(fetchTimes).toEqual([start, start + 3000, start + 6000]);
+  });
 });
