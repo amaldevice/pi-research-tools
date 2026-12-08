@@ -73,4 +73,22 @@ describe("arxiv cancelled queue entries (#34)", () => {
     );
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("pre-aborted caller does not consume the next caller's slot", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => new Response(FEED));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const caller = new AbortController();
+    caller.abort(new Error("caller went away"));
+    await expect(arxivSearch("never", { signal: caller.signal })).rejects.toThrow(
+      "caller went away"
+    );
+
+    const next = arxivSearch("next", {});
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await next;
+  });
 });

@@ -418,6 +418,11 @@ describe("paper_detail tool", () => {
 
     expect(result.isError).toBe(true);
     expect(result.structuredContent).toBeUndefined();
+    const text = result.content[0].text;
+    for (const provider of ["crossref", "openalex", "semantic-scholar"]) {
+      expect(text).toContain(provider);
+    }
+    expect(text).toContain("no record matching DOI 10.1234/abc");
   });
 
   it("rejects a mismatched arXiv ID instead of returning a different paper", async () => {
@@ -438,6 +443,10 @@ describe("paper_detail tool", () => {
 
     expect(result.isError).toBe(true);
     expect(result.structuredContent).toBeUndefined();
+    const text = result.content[0].text;
+    expect(text).toContain("arxiv");
+    expect(text).toContain("semantic-scholar");
+    expect(text).toContain("no record matching arXiv 2005.11401");
   });
 
   it("reports every provider outcome when all lookups are empty", async () => {
@@ -452,16 +461,19 @@ describe("paper_detail tool", () => {
     expect(result.isError).toBe(true);
     expect(result.structuredContent).toBeUndefined();
     const text = result.content[0].text;
-    expect(text).toContain("crossref");
-    expect(text).toContain("openalex");
-    expect(text).toContain("semantic-scholar");
+    for (const provider of ["crossref", "openalex", "semantic-scholar"]) {
+      expect(text).toContain(provider);
+    }
+    expect(text).toContain("no papers returned");
   });
 
   it("keeps partial enrichment when one provider returns the requested DOI", async () => {
     const wrongOpenalex = {
       id: "https://openalex.org/W9",
       doi: "https://doi.org/10.9999/wrong",
-      title: "Wrong Title",
+      // Same title as the correct record: a mismatched provider must not be
+      // merged into it just because the title key matches.
+      title: "Crossref Title",
       publication_year: 2021,
       cited_by_count: 1,
       authorships: [],
@@ -476,6 +488,11 @@ describe("paper_detail tool", () => {
 
     expect(result.isError).not.toBe(true);
     expect(result.structuredContent!.paper.doi).toBe("10.1234/abc");
-    expect(result.structuredContent!.errors.length).toBeGreaterThan(0);
+    expect(result.structuredContent!.paper.providers).toEqual(["crossref"]);
+    expect(result.structuredContent!.paper.citationCount).toBeUndefined();
+    expect(result.structuredContent!.errors).toEqual([
+      { provider: "openalex", message: "returned no record matching DOI 10.1234/abc" },
+      { provider: "semantic-scholar", message: "no papers returned" },
+    ]);
   });
 });

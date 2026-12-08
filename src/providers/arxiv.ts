@@ -26,10 +26,13 @@ export function resetArxivThrottle(): void {
  * queued rejects instead of issuing its request when the slot arrives.
  */
 async function waitForSlot(signal?: AbortSignal | null): Promise<void> {
+  // An already-abandoned caller must not consume a slot and delay the next
+  // real request. This check is synchronous with the reservation below, so no
+  // abort can slip between them.
+  signal?.throwIfAborted();
   const now = Date.now();
   const wait = lastRequestAt === undefined ? 0 : Math.max(0, lastRequestAt + MIN_INTERVAL_MS - now);
   lastRequestAt = now + wait;
-  signal?.throwIfAborted();
   if (wait <= 0) return;
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(onSlot, wait);
