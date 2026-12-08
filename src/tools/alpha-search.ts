@@ -50,7 +50,7 @@ export const alphaSearchTool = {
       return {
         content: [{ type: "text" as const, text: `Mode: ${mode}\n` + renderPapers([], errors) }],
         structuredContent: payload,
-        isError: false,
+        isError: true,
         details: {},
       };
     }
