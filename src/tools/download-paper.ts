@@ -12,8 +12,8 @@ export const downloadPaperTool = {
   async execute(_toolCallId: string, params: { paperId: string }) {
     const result = await downloadArxivPdf(params.paperId);
     if (!result.success) {
-      return { content: [{ type: "text" as const, text: `Error: ${result.error}` }], details: {} };
+      return { content: [{ type: "text" as const, text: `Error: ${result.error}` }], isError: true as const, details: {} };
     }
-    return { content: [{ type: "text" as const, text: `Downloaded to: ${result.path}` }], details: {} };
+    return { content: [{ type: "text" as const, text: `Downloaded to: ${result.path}` }], isError: false as const, details: {} };
   },
 };
