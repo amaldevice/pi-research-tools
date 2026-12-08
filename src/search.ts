@@ -18,16 +18,28 @@ export function attemptedProviders(provider?: AcademicProvider | "auto"): Academ
 
 /**
  * `isError` is reserved for results that would mislead: no provider returned a
- * paper, or fewer than three returned papers with fewer than three papers between
- * them. An empty 200 counts as a failure, so `providers` is the success measure.
+ * paper, or (auto fan-out only) fewer than three providers succeeded with fewer
+ * than three papers between them. An empty 200 counts as a failure, so
+ * `providers` is the success measure.
+ *
+ * Pass the requested provider so grading knows the mode explicitly: an
+ * explicitly selected provider returning at least one paper is always success,
+ * and an empty selected provider is a total failure. Auto fan-out (or an
+ * omitted provider) keeps the degraded thresholds. Never infer single mode
+ * from the successful-provider count.
  */
 export function gradeFanout(
-  payload: AcademicSearchPayload
+  payload: AcademicSearchPayload,
+  requestedProvider?: AcademicProvider | "auto"
 ): { isError: boolean; totalFailure: boolean } {
   const succeeded = payload.providers.length;
+  const totalFailure = succeeded === 0;
+  if (requestedProvider !== undefined && requestedProvider !== "auto") {
+    return { isError: totalFailure, totalFailure };
+  }
   return {
-    isError: succeeded === 0 || (succeeded < 3 && payload.results.length < 3),
-    totalFailure: succeeded === 0,
+    isError: totalFailure || (succeeded < 3 && payload.results.length < 3),
+    totalFailure,
   };
 }
 
@@ -133,7 +145,7 @@ export function mergePapers(groups: ProviderPapers[], opts: MergePapersOptions =
 export async function academicSearch(
   query: string,
   numResults = 5,
-  provider?: AcademicProvider
+  provider?: AcademicProvider | "auto"
 ): Promise<AcademicSearchPayload> {
   const names = attemptedProviders(provider);
   const settled = await Promise.allSettled(
@@ -162,7 +174,7 @@ export async function academicSearch(
     results: mergePapers(groups, { limit: numResults }),
     errors,
   };
-  if (gradeFanout(payload).totalFailure) {
+  if (gradeFanout(payload, provider).totalFailure) {
     throw new Error(
       `academic_search: all ${names.length} providers failed (${errors
         .map((error) => `${error.provider}: ${error.message}`)

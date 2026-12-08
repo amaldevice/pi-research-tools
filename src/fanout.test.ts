@@ -331,3 +331,70 @@ describe("graded isError", () => {
       .rejects.toThrow(/all 6 providers failed/);
   });
 });
+
+describe("single-provider grading (#29)", () => {
+  const oneCrossrefPaper = () => Promise.resolve(jsonResponse({ message: { items: [{
+    DOI: "10.1000/one",
+    title: ["Only Paper"],
+    author: [],
+  }] } }));
+  const twoCrossrefPapers = () => Promise.resolve(jsonResponse({ message: { items: [
+    { DOI: "10.1000/one", title: ["Only Paper"], author: [] },
+    { DOI: "10.1000/two", title: ["Second Paper"], author: [] },
+  ] } }));
+
+  it("grades a selected provider returning one paper as success", async () => {
+    stubProviders({ crossref: oneCrossrefPaper });
+
+    const result = await academicSearchTool.execute("call-1", {
+      query: "rag",
+      numResults: 20,
+      provider: "crossref",
+    });
+
+    expect(result.structuredContent.results).toHaveLength(1);
+    expect(result.isError).toBe(false);
+  });
+
+  it("grades a selected provider returning two papers as success", async () => {
+    stubProviders({ crossref: twoCrossrefPapers });
+
+    const result = await academicSearchTool.execute("call-1", {
+      query: "rag",
+      numResults: 20,
+      provider: "crossref",
+    });
+
+    expect(result.structuredContent.results).toHaveLength(2);
+    expect(result.isError).toBe(false);
+  });
+
+  it("throws total failure when the selected provider returns no papers", async () => {
+    stubProviders({
+      crossref: () => Promise.resolve(jsonResponse({ message: { items: [] } })),
+    });
+
+    await expect(academicSearchTool.execute("call-1", {
+      query: "rag",
+      provider: "crossref",
+    })).rejects.toThrow(/all 1 providers failed/);
+  });
+
+  it("keeps degraded grading for auto fan-out with one surviving provider under three papers", async () => {
+    stubProviders({
+      crossref: oneCrossrefPaper,
+      openalex: async () => { throw new Error("OpenAlex offline"); },
+      semanticScholar: async () => { throw new Error("S2 offline"); },
+      arxiv: () => Promise.resolve(new Response(EMPTY_ARXIV_XML)),
+      garuda: async () => { throw new Error("GARUDA offline"); },
+      ieee: async () => { throw new Error("IEEE offline"); },
+    });
+
+    vi.useFakeTimers();
+    const pending = academicSearchTool.execute("call-1", { query: "rag", numResults: 20 });
+    const result = await vi.advanceTimersByTimeAsync(2000).then(() => pending);
+
+    expect(result.structuredContent.results).toHaveLength(1);
+    expect(result.isError).toBe(true);
+  });
+});
