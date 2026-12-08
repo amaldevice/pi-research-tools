@@ -57,11 +57,14 @@ export const hfSearchTool = {
     const type = params.type ?? "model";
     const { results, errors } = await hfSearch(params.query, type, params.numResults ?? 10);
     const payload = { query: params.query, type, results, errors };
+    const requested = type === "all" ? 3 : 1;
+    const failed = errors.length;
+    const isError = failed >= requested;
 
     return {
       content: [{ type: "text" as const, text: renderPapers(results.map(toPaper), errors) }],
       structuredContent: payload,
-      isError: false,
+      isError,
       details: {},
     };
   },

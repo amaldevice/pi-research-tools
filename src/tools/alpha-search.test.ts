@@ -118,6 +118,7 @@ describe("alpha_search tool", () => {
       errors: [{ provider: "alphaxiv", message: "alphaXiv offline" }],
     });
     expect(Value.Check(alphaSearchTool.outputSchema, result.structuredContent)).toBe(true);
+    expect(result.isError).toBe(true);
     expect(result.content[0].text).toBe("Mode: semantic\nError: [alphaxiv] alphaXiv offline");
   });
 
@@ -131,6 +132,36 @@ describe("alpha_search tool", () => {
       { provider: "alphaxiv", message: "alphaXiv 503" },
     ]);
     expect(Value.Check(alphaSearchTool.outputSchema, result.structuredContent)).toBe(true);
+    expect(result.isError).toBe(true);
+  });
+
+  it("marks successful responses (including empty) as non-error", async () => {
+    stubFetch();
+    const ok = await alphaSearchTool.execute("call-1", { query: "rag" });
+    expect(ok.isError).toBe(false);
+
+    stubFetch([]);
+    const empty = await alphaSearchTool.execute("call-2", { query: "rag" });
+    expect(empty.structuredContent).toEqual({ query: "rag", results: [], errors: [] });
+    expect(empty.isError).toBe(false);
+  });
+
+  it("routes total failure to CLI exit 1 and success to exit 0", async () => {
+    const { runCli } = await import("../cli.js");
+    const tools = (extra: object) => ({
+      search: undefined, detail: undefined, cite: undefined, snowball: undefined,
+      download: undefined, hf: undefined, ...extra,
+    }) as never;
+
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("alphaXiv offline"); }));
+    const failed = await runCli(["alpha", "rag"], tools({ alpha: alphaSearchTool }));
+    expect(failed.exitCode).toBe(1);
+    expect(failed.stdout).toBe("");
+    expect(failed.stderr).toContain("alphaXiv offline");
+
+    stubFetch([]);
+    const succeeded = await runCli(["alpha", "rag"], tools({ alpha: alphaSearchTool }));
+    expect(succeeded.exitCode).toBe(0);
   });
 
   it("is registered by the extension", () => {

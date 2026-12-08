@@ -171,13 +171,14 @@ describe("hf_search tool", () => {
     expect(result.structuredContent.errors).toEqual([
       { provider: "huggingface/datasets", message: "HuggingFace datasets 503" },
     ]);
+    expect(result.isError).toBe(false);
     expect(result.content[0].text).toContain(
       "Error: [huggingface/datasets] HuggingFace datasets 503"
     );
     expect(Value.Check(hfSearchTool.outputSchema, result.structuredContent)).toBe(true);
   });
 
-  it("does not throw when every request fails", async () => {
+  it("marks a single-type total failure as an error", async () => {
     stubFetch(() => {
       throw new Error("offline");
     });
@@ -190,8 +191,69 @@ describe("hf_search tool", () => {
       results: [],
       errors: [{ provider: "huggingface/models", message: "offline" }],
     });
-    expect(result.isError).toBe(false);
+    expect(result.isError).toBe(true);
     expect(Value.Check(hfSearchTool.outputSchema, result.structuredContent)).toBe(true);
+  });
+
+  it("marks type:all all-fail as an error with every endpoint reported", async () => {
+    stubFetch(() => {
+      throw new Error("offline");
+    });
+
+    const result = await hfSearchTool.execute("call-1", { query: "qwen", type: "all" });
+
+    expect(result.structuredContent.results).toEqual([]);
+    expect(result.structuredContent.errors).toEqual([
+      { provider: "huggingface/models", message: "offline" },
+      { provider: "huggingface/datasets", message: "offline" },
+      { provider: "huggingface/spaces", message: "offline" },
+    ]);
+    expect(result.isError).toBe(true);
+    expect(Value.Check(hfSearchTool.outputSchema, result.structuredContent)).toBe(true);
+  });
+
+  it("keeps successful-empty responses as non-errors", async () => {
+    stubFetch(() => json([]));
+
+    const single = await hfSearchTool.execute("call-1", { query: "qwen" });
+    expect(single.structuredContent).toEqual({
+      query: "qwen",
+      type: "model",
+      results: [],
+      errors: [],
+    });
+    expect(single.isError).toBe(false);
+
+    const all = await hfSearchTool.execute("call-2", { query: "qwen", type: "all" });
+    expect(all.structuredContent.errors).toEqual([]);
+    expect(all.structuredContent.results).toEqual([]);
+    expect(all.isError).toBe(false);
+  });
+
+  it("routes total failure to CLI exit 1 and partial/empty to exit 0", async () => {
+    const { runCli } = await import("../cli.js");
+    const tools = (extra: object) => ({
+      search: undefined, detail: undefined, cite: undefined, snowball: undefined,
+      download: undefined, alpha: undefined, ...extra,
+    }) as never;
+
+    stubFetch(() => { throw new Error("offline"); });
+    const total = await runCli(["hf", "qwen"], tools({ hf: hfSearchTool }));
+    expect(total.exitCode).toBe(1);
+    expect(total.stdout).toBe("");
+
+    stubFetch((url) => {
+      if (url.includes("/api/datasets?")) return new Response("boom", { status: 503 });
+      if (url.includes("/api/models?")) return json([modelItem]);
+      return json([{ id: "org/demo-space" }]);
+    });
+    const partial = await runCli(["hf", "qwen", "--type", "all"], tools({ hf: hfSearchTool }));
+    expect(partial.exitCode).toBe(0);
+    expect(partial.stdout).toContain("Qwen/Qwen3.8-27B");
+
+    stubFetch(() => json([]));
+    const empty = await runCli(["hf", "qwen"], tools({ hf: hfSearchTool }));
+    expect(empty.exitCode).toBe(0);
   });
 
   it("is registered by the extension as the exported object", () => {
