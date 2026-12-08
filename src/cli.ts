@@ -192,7 +192,7 @@ export async function runCli(argv: string[], tools?: ToolMap): Promise<CliOutput
     }
 
     const [command, ...rest] = args;
-    if (!(command in SPECS)) throw new CliError(`Unknown command: ${command}`);
+    if (!Object.hasOwn(SPECS, command)) throw new CliError(`Unknown command: ${command}`);
     const spec = SPECS[command as Command];
 
     if (command === "download" && json) {
