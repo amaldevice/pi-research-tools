@@ -133,33 +133,42 @@ describe("WEB_SEARCH_ENGINES engine order (#68)", () => {
     expect(result.content[0].text).toContain("frobnicate");
   });
 
-  it("silently skips known-but-unregistered Engines in auto (no tried/fallback distortion)", async () => {
+  it("skips a truly unknown name in auto and still answers via the next Engine", async () => {
     const { calls } = stubEngines();
-    // exa-mcp adapter lands in #73; duckduckgo in #74.
-    // (parallel #70, tinyfish #71, and searxng #72 are all registered now.)
-    vi.stubEnv("WEB_SEARCH_ENGINES", "exa-mcp,duckduckgo,exa");
+    // All known Engines are registered now (parallel #70, tinyfish #71,
+    // searxng #72, exa-mcp #73, duckduckgo #74), so no known-but-unregistered
+    // name remains to exercise the silent-skip path; use an unknown name,
+    // which is reported as a config Fallback instead of silently dropped.
+    vi.stubEnv("WEB_SEARCH_ENGINES", "frobnicate,exa");
     const result = await searchWebTool.execute("c", { query: "q" });
     expect(result.isError).toBe(false);
     expect(result.structuredContent).toMatchObject({
       engine: "exa",
       tried: ["exa"],
-      fallbacks: [],
+    });
+    expect(result.structuredContent?.fallbacks).toHaveLength(1);
+    expect(result.structuredContent?.fallbacks[0]).toMatchObject({
+      engine: "frobnicate",
+      kind: "config",
     });
     expect(calls).toEqual(["exa"]);
   });
 
-  it("with only a known-but-unregistered Engine listed, errors listing the env vars to set", async () => {
+  it("with only an unconfigured Engine listed, errors listing its env var without fetching", async () => {
     const { fetchMock } = stubEngines();
-    vi.stubEnv("WEB_SEARCH_ENGINES", "exa-mcp");
+    // duckduckgo (#74) is registered and keyless, so it would run if listed;
+    // pin this to SearXNG with SEARXNG_URL unset (stubbed "") instead.
+    vi.stubEnv("WEB_SEARCH_ENGINES", "searxng");
     const result = await searchWebTool.execute("c", { query: "q" });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("SEARXNG_URL");
-    expect(result.content[0].text).toContain("EXA_API_KEY");
   });
 
   it("with nothing configured, the error lists the env vars to set", async () => {
     const { fetchMock } = stubEngines();
+    // Keyless Exa MCP (#73) is always ready, so scope this to the keyed Engines.
+    vi.stubEnv("WEB_SEARCH_ENGINES", "exa,tavily,parallel");
     vi.stubEnv("EXA_API_KEY", "");
     vi.stubEnv("TAVILY_API_KEY", "");
     const result = await searchWebTool.execute("c", { query: "q" });
