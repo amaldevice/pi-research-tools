@@ -16,7 +16,7 @@ export const searchWebTool = {
     "Returns a rendering marked as untrusted web data plus a structured payload naming the " +
     "Engine that answered. Results are web pages, not academic papers — use academic_search for papers.",
   promptSnippet:
-    "Search the open web (Exa, then Tavily, then Parallel) with an untrusted-data banner and structured payload",
+    "Search the open web (Exa, then Tavily, then Parallel, then TinyFish) with an untrusted-data banner and structured payload",
   outputSchema: WebSearchPayload,
   parameters: Type.Object({
     query: Type.String({ description: "Search query" }),

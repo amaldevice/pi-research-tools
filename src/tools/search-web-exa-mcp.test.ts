@@ -56,17 +56,25 @@ function parallelOk() {
 }
 
 /** Route stubbed fetch by Engine host; mcp.exa.ai is Exa MCP. */
-function stubEngines(handlers: { exa: Handler; tavily: Handler; parallel: Handler; mcp: Handler }) {
+function stubEngines(handlers: {
+  exa: Handler;
+  tavily: Handler;
+  parallel: Handler;
+  tinyfish: Handler;
+  mcp: Handler;
+}) {
   const calls: Array<{ engine: string; url: string; init?: RequestInit }> = [];
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const u = String(url);
     const engine = u.includes("mcp.exa.ai")
       ? "exa-mcp"
-      : u.includes("parallel")
-        ? "parallel"
-        : u.includes("tavily")
-          ? "tavily"
-          : "exa";
+      : u.includes("tinyfish")
+        ? "tinyfish"
+        : u.includes("parallel")
+          ? "parallel"
+          : u.includes("tavily")
+            ? "tavily"
+            : "exa";
     calls.push({ engine, url: u, init });
     return handlers[engine === "exa-mcp" ? "mcp" : engine](init);
   });
@@ -74,6 +82,7 @@ function stubEngines(handlers: { exa: Handler; tavily: Handler; parallel: Handle
   vi.stubEnv("EXA_API_KEY", "exa-key");
   vi.stubEnv("TAVILY_API_KEY", "tavily-key");
   vi.stubEnv("PARALLEL_API_KEY", "parallel-key");
+  vi.stubEnv("TINYFISH_API_KEY", "tinyfish-key");
   vi.stubEnv("WEB_SEARCH_ENGINES", "");
   return { fetchMock, calls };
 }
@@ -82,6 +91,10 @@ const okHandlers = () => ({
   exa: () => exaOk(),
   tavily: () => tavilyOk(),
   parallel: () => parallelOk(),
+  tinyfish: () =>
+    json({
+      results: [{ title: "Tf", url: "https://tf.example/a", snippet: "tinyfish snippet" }],
+    }),
   mcp: () => mcpOk(ONE_RESULT_TEXT),
 });
 
@@ -319,23 +332,31 @@ describe("search_web with Exa MCP (#73)", () => {
     });
   });
 
-  it("is last in the default auto order: falls back exa -> tavily -> parallel -> exa-mcp", async () => {
+  it("is last in the default auto order: falls back exa -> tavily -> parallel -> tinyfish -> exa-mcp", async () => {
     const { calls } = stubEngines({
       exa: () => json({ error: "no credits" }, 402),
       tavily: () => json({ detail: { error: "tavily quota" } }, 432),
       parallel: () => json({ error: { message: "Insufficient credit" } }, 402),
+      tinyfish: () => json({ error: "tinyfish quota" }, 402),
       mcp: () => mcpOk(ONE_RESULT_TEXT),
     });
     const result = await searchWebTool.execute("c", { query: "q" });
     expect(result.isError).toBe(false);
-    expect(calls.map((c) => c.engine)).toEqual(["exa", "tavily", "parallel", "exa-mcp"]);
+    expect(calls.map((c) => c.engine)).toEqual([
+      "exa",
+      "tavily",
+      "parallel",
+      "tinyfish",
+      "exa-mcp",
+    ]);
     expect(result.structuredContent).toMatchObject({
       engine: "exa-mcp",
-      tried: ["exa", "tavily", "parallel", "exa-mcp"],
+      tried: ["exa", "tavily", "parallel", "tinyfish", "exa-mcp"],
       fallbacks: [
         { engine: "exa", kind: "quota", message: "no credits" },
         { engine: "tavily", kind: "quota", message: "tavily quota" },
         { engine: "parallel", kind: "quota", message: "Insufficient credit" },
+        { engine: "tinyfish", kind: "quota", message: "tinyfish quota" },
       ],
     });
     expect(result.content[0].text).toContain("Answered by exa-mcp after exa (quota)");
