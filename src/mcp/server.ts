@@ -25,7 +25,9 @@ import { snowballTool } from "../tools/snowball.js";
 import { alphaSearchTool } from "../tools/alpha-search.js";
 import { hfSearchTool } from "../tools/hf-search.js";
 
-const SERVER_INFO = { name: "pi-research", version: "0.2.0" };
+import packageJson from "../../package.json" with { type: "json" };
+
+const SERVER_INFO = { name: "pi-research", version: packageJson.version };
 
 /** ADR 0009: no MCP result exceeds 32,000 characters. */
 export const MCP_RESULT_MAX_CHARS = 32_000;
@@ -53,9 +55,24 @@ export function resolveMcpMaxMs(
 }
 const TRUNCATION_MARKER = "\n[truncated to fit the MCP result cap]";
 
-function capResultText(text: string): string {
+/**
+ * Cap one result text at 32,000 chars (F3): cut at the last paragraph
+ * boundary, else line boundary, else sentence boundary within the budget —
+ * never mid-word or mid-sentence when a boundary exists; hard slice only as
+ * the no-boundary fallback. The marker counts against the cap.
+ */
+export function capResultText(text: string): string {
   if (text.length <= MCP_RESULT_MAX_CHARS) return text;
-  return text.slice(0, MCP_RESULT_MAX_CHARS - TRUNCATION_MARKER.length) + TRUNCATION_MARKER;
+  const limit = MCP_RESULT_MAX_CHARS - TRUNCATION_MARKER.length;
+  const head = text.slice(0, limit);
+  const paragraph = head.lastIndexOf("\n\n");
+  const line = head.lastIndexOf("\n");
+  const sentence = head.lastIndexOf(". ");
+  let cut = limit;
+  if (paragraph > 0) cut = paragraph;
+  else if (line > 0) cut = line;
+  else if (sentence > 0) cut = sentence + 1; // keep the period
+  return head.slice(0, cut) + TRUNCATION_MARKER;
 }
 
 const READ_ONLY_ANNOTATIONS = {
@@ -73,6 +90,7 @@ interface AdaptableTool {
     params: never,
     signal?: AbortSignal,
     onUpdate?: (update: { content: Array<{ text: string }> }) => void,
+    clampDeadline?: number,
   ): Promise<{ content: Array<{ text: string }>; isError?: boolean }>;
 }
 
@@ -100,9 +118,15 @@ function adaptTool(
     description,
     inputSchema: opts.inputSchema ?? (tool.parameters as Record<string, unknown>),
     annotations,
-    async execute(id, params, signal, onUpdate) {
+    async execute(id, params, signal, onUpdate, clampDeadline) {
       const effective = opts.transformParams ? opts.transformParams(params) : params;
-      const result = await tool.execute(id, effective as never, signal, onUpdate as never);
+      const result = await tool.execute(
+        id,
+        effective as never,
+        signal,
+        onUpdate as never,
+        clampDeadline,
+      );
       return {
         text: capResultText(result.content[0]?.text ?? ""),
         isError: result.isError ?? false,
@@ -311,6 +335,9 @@ export async function runMcpStdio(
   };
 
   const dispatchCall = (message: unknown): void => {
+    // F2: clamp measured from ARRIVAL (queue wait counts), read per call.
+    const clampMs = resolveMcpMaxMs(process.env);
+    const clamp = { clampMs, clampDeadline: Date.now() + clampMs };
     const controller = new AbortController();
     controllers.add(controller);
     const callId =
@@ -323,7 +350,7 @@ export async function runMcpStdio(
         await acquire();
         try {
           if (controller.signal.aborted) return;
-          const responses = await protocol.handle(message, controller.signal);
+          const responses = await protocol.handle(message, controller.signal, clamp);
           writeResponses(responses);
         } catch {
           // Aborted/failed calls settle silently during shutdown.

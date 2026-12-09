@@ -28,7 +28,14 @@ export interface McpToolDef {
     params: Record<string, unknown>,
     signal?: AbortSignal,
     onUpdate?: McpToolOnUpdate,
+    clampDeadline?: number,
   ): Promise<McpToolResult>;
+}
+
+/** Arrival-anchored clamp (F2): the transport sets the deadline when a tools/call arrives. */
+export interface McpClamp {
+  clampDeadline: number;
+  clampMs: number;
 }
 
 export type McpNotificationSink = (message: Record<string, unknown>) => void;
@@ -36,6 +43,7 @@ export type McpNotificationSink = (message: Record<string, unknown>) => void;
 interface InFlightCall {
   controller: AbortController;
   cancelled: boolean;
+  clamped: boolean;
   settled: boolean;
 }
 
@@ -190,7 +198,11 @@ export class McpProtocol {
    * A request on a modern-pinned connection must carry the _meta envelope;
    * missing fields are -32602 and an unknown version is -32022.
    */
-  async handle(message: unknown, signal?: AbortSignal): Promise<JsonRpcResponse[]> {
+  async handle(
+    message: unknown,
+    signal?: AbortSignal,
+    clamp?: McpClamp,
+  ): Promise<JsonRpcResponse[]> {
     if (!isRecord(message) || message.jsonrpc !== "2.0" || typeof message.method !== "string") {
       const id = isRecord(message) && "id" in message ? (message.id as JsonRpcId) : null;
       return [this.error(id, INVALID_REQUEST, "Invalid Request")];
@@ -271,7 +283,7 @@ export class McpProtocol {
           }),
         ];
       case "tools/call": {
-        const response = await this.callTool(id, params, signal);
+        const response = await this.callTool(id, params, signal, clamp);
         return response ? [response] : [];
       }
       default:
@@ -292,6 +304,7 @@ export class McpProtocol {
     id: JsonRpcId,
     params: Record<string, unknown>,
     signal?: AbortSignal,
+    clamp?: McpClamp,
   ): Promise<JsonRpcResponse | null> {
     const name = params.name;
     if (typeof name !== "string" || name.length === 0) {
@@ -313,6 +326,7 @@ export class McpProtocol {
     const entry: InFlightCall = {
       controller: new AbortController(),
       cancelled: false,
+      clamped: false,
       settled: false,
     };
     // The transport signal (#119 queue/shutdown) feeds the same per-request
@@ -348,12 +362,54 @@ export class McpProtocol {
             });
           };
 
+    // Generic clamp (F2): non-deep tools get a watchdog at the arrival-anchored
+    // deadline — abort with reason "clamp" (cancel uses the default reason) and
+    // answer a normal isError cap result even if the tool ignores its signal.
+    // deep_research instead receives the deadline and shrinks its own clock to
+    // it, returning its partial Digest; no watchdog races it.
+    const capText = clamp
+      ? `Timed out: server time cap (${Math.round(clamp.clampMs / 1000)}s) reached.`
+      : "";
+    const isDeep = name === "deep_research";
     let outcome: McpToolResult;
+    let clampTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      outcome = await tool.execute(String(id), args, entry.controller.signal, onUpdate);
+      const toolPromise = tool.execute(
+        String(id),
+        args,
+        entry.controller.signal,
+        onUpdate,
+        clamp?.clampDeadline,
+      );
+      toolPromise.catch(() => {});
+      if (!isDeep && clamp) {
+        const remaining = clamp.clampDeadline - Date.now();
+        if (remaining <= 0) {
+          entry.clamped = true;
+          entry.controller.abort("clamp");
+          outcome = { text: capText, isError: true };
+        } else {
+          const clamped = new Promise<"clamped">((resolve) => {
+            clampTimer = setTimeout(() => {
+              entry.clamped = true;
+              entry.controller.abort("clamp");
+              resolve("clamped");
+            }, remaining);
+          });
+          const raced = await Promise.race([toolPromise.then((v) => ({ v })), clamped]);
+          outcome = raced === "clamped" ? { text: capText, isError: true } : raced.v;
+        }
+      } else {
+        outcome = await toolPromise;
+      }
+      if (entry.clamped && !entry.cancelled) outcome = { text: capText, isError: true };
     } catch (error) {
-      outcome = { text: messageOf(error), isError: true };
+      outcome =
+        entry.clamped && !entry.cancelled
+          ? { text: capText, isError: true }
+          : { text: messageOf(error), isError: true };
     } finally {
+      if (clampTimer) clearTimeout(clampTimer);
       entry.settled = true;
       signal?.removeEventListener("abort", onExternalAbort);
       if (this.inFlight.get(String(id)) === entry) this.inFlight.delete(String(id));
