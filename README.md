@@ -68,7 +68,7 @@ pi-research fetch https://example.com/article
 | Tool | What it answers |
 |---|---|
 | `academic_search` | Fan-out over six Providers with a per-field Paper merge and explicit Partial failure. |
-| `paper_detail` | A DOI, arXiv id, GARUDA id or URL, or paper URL resolved into one full Paper. |
+| `paper_detail` | A DOI, arXiv id, GARUDA id or URL, `ieee:<articleNumber>` or IEEE document URL, or paper URL resolved into one full Paper. |
 | `download_paper` | An arXiv PDF saved to `~/Downloads/arxiv/`. |
 | `cite` | A DOI formatted as APA, IEEE, Vancouver, Chicago, Harvard, BibTeX, RIS, or CSL-JSON. |
 | `snowball` | One hop backward through Crossref references and forward through OpenAlex citations. |

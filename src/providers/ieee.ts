@@ -45,34 +45,83 @@ export async function ieeeSearch(
   return parseIeeeResponse(await res.json(), opts.numResults ?? 5);
 }
 
+export function ieeeDocumentUrl(articleNumber: string): string {
+  return `https://ieeexplore.ieee.org/document/${articleNumber}`;
+}
+
+/** Text fields are only trusted when they are strings; anything else is ignored. */
+function textField(value: unknown): string {
+  return typeof value === "string" ? clean(value) : "";
+}
+
+/** Years are only trusted as a finite number or a numeric string. */
+function yearField(value: unknown): number | undefined {
+  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+  if (typeof value === "string" && value.trim() !== "") {
+    const year = Number(value);
+    return Number.isFinite(year) ? year : undefined;
+  }
+  return undefined;
+}
+
+function authorNames(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const names: string[] = [];
+  for (const author of value) {
+    const name =
+      typeof author === "string"
+        ? clean(author)
+        : author && typeof author === "object"
+          ? textField((author as Record<string, unknown>).preferredName) ||
+            textField((author as Record<string, unknown>).name)
+          : "";
+    if (name) names.push(name);
+  }
+  return names;
+}
+
+/**
+ * Map one IEEE record (rest/search or article-page metadata) to a Paper.
+ * Returns undefined when there is no usable title. When `url` is omitted it is
+ * derived from the record's articleNumber.
+ */
+export function ieeeRecordToPaper(
+  record: Record<string, unknown>,
+  url?: string,
+): Paper | undefined {
+  const title = textField(record.articleTitle) || textField(record.title);
+  if (!title) return undefined;
+
+  const doi = bareDoi(textField(record.doi) || undefined, true);
+  const articleNumber = textField(record.articleNumber);
+  const venue =
+    textField(record.publicationTitle) ||
+    textField(record.venue) ||
+    textField(record.publication) ||
+    undefined;
+  const year = yearField(record.publicationYear) ?? yearField(record.year);
+  const abstract = textField(record.abstract) || undefined;
+
+  return {
+    title,
+    url: url ?? (articleNumber ? ieeeDocumentUrl(articleNumber) : ""),
+    ...(doi ? { doi } : {}),
+    authors: authorNames(record.authors),
+    ...(venue ? { venue } : {}),
+    ...(year !== undefined ? { year } : {}),
+    ...(abstract ? { abstract } : {}),
+    providers: ["ieee"],
+  };
+}
+
 /** Map an IEEE rest/search response to clean Paper records. No rendering here. */
 export function parseIeeeResponse(data: any, limit = 5): Paper[] {
   const records: any[] = data?.records ?? [];
   const papers: Paper[] = [];
 
   for (const record of records.slice(0, limit)) {
-    const title = clean(record.articleTitle ?? "");
-    if (!title) continue;
-
-    const authors: string[] = (record.authors ?? [])
-      .map((author: any) => clean(author?.preferredName ?? ""))
-      .filter(Boolean);
-    const doi = bareDoi(record.doi, true);
-    const articleNumber = clean(String(record.articleNumber ?? ""));
-    const year = record.publicationYear;
-    const venue = clean(record.publicationTitle ?? "") || undefined;
-    const abstract = clean(record.abstract ?? "") || undefined;
-
-    papers.push({
-      title,
-      url: articleNumber ? `https://ieeexplore.ieee.org/document/${articleNumber}` : "",
-      ...(doi ? { doi } : {}),
-      authors,
-      ...(venue ? { venue } : {}),
-      ...(Number.isFinite(year) ? { year: year as number } : {}),
-      ...(abstract ? { abstract } : {}),
-      providers: ["ieee"],
-    });
+    const paper = ieeeRecordToPaper(record);
+    if (paper) papers.push(paper);
   }
 
   return papers;

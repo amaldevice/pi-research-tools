@@ -12,6 +12,7 @@ import {
   garudaDetailUrl,
   type GarudaDetail,
 } from "../providers/garuda-detail.js";
+import { fetchIeeeDetail } from "../providers/ieee-detail.js";
 import { renderPapers } from "../render.js";
 
 const S2_FIELDS = "title,abstract,url,year,venue,authors,externalIds,openAccessPdf";
@@ -141,7 +142,10 @@ async function resolveUrl(url: string): Promise<Identifier> {
     }
   }
 
-  return { type: "unknown", message: `Could not resolve ${url} to a DOI, arXiv id, or GARUDA id.` };
+  return {
+    type: "unknown",
+    message: `Could not resolve ${url} to a DOI, arXiv id, GARUDA id, or IEEE article.`,
+  };
 }
 
 /**
@@ -193,7 +197,22 @@ export async function resolvePaperDetail(
     return collected;
   };
 
-  if (identifier.type === "garuda") {
+  // Push an authoritative record, then enrich it by DOI (GARUDA and IEEE alike).
+  const withAuthoritative = async (provider: string, paper: Paper, doi?: string): Promise<void> => {
+    groups.push({ provider, papers: [paper] });
+    if (doi) await collect(doiLookups(doi), matchesDoi(doi), `DOI ${doi}`);
+  };
+
+  if (identifier.type === "ieee") {
+    let ieeePaper: Paper;
+    try {
+      ieeePaper = await fetchIeeeDetail(identifier.value);
+    } catch (error) {
+      throw new Error(`Could not resolve IEEE article ${identifier.value}: ${messageOf(error)}`);
+    }
+    // Enrich by DOI like GARUDA; the IEEE record stays authoritative.
+    await withAuthoritative("ieee", ieeePaper, ieeePaper.doi);
+  } else if (identifier.type === "garuda") {
     const detailUrl = identifier.value;
     let detail: GarudaDetail;
     try {
@@ -206,12 +225,8 @@ export async function resolvePaperDetail(
         `Could not resolve GARUDA article ${identifier.value}${detail.error ? `: ${detail.error}` : ""}`,
       );
     }
-    groups.push({ provider: "garuda", papers: [garudaDetailToPaper(detail)] });
     // A GARUDA article without a DOI is never resolved to one by title search.
-    const doi = detail.doi;
-    if (doi) {
-      await collect(doiLookups(doi), matchesDoi(doi), `DOI ${doi}`);
-    }
+    await withAuthoritative("garuda", garudaDetailToPaper(detail), detail.doi);
   } else if (identifier.type === "arxiv") {
     // arXiv and S2 are the only lookups that can supply a DOI here. Querying
     // Crossref/OpenAlex by the arXiv id returns an unrelated record (rows=1),
@@ -287,6 +302,16 @@ export async function resolvePaperDetail(
     }
     return { paper, errors };
   }
+  if (identifier.type === "ieee") {
+    // IEEE detail is authoritative; DOI enrichment must not displace it.
+    const paper = papers.find((candidate) => candidate.providers.includes("ieee"));
+    if (!paper) {
+      throw new Error(
+        `No matching record for IEEE article ${identifier.value} (${outcomeSummary})`,
+      );
+    }
+    return { paper, errors };
+  }
   throw new Error(`No paper found for ${id} (${outcomeSummary})`);
 }
 
@@ -294,12 +319,16 @@ export const paperDetailTool = {
   name: "paper_detail",
   label: "Paper Detail",
   description:
-    "Resolve one identifier — a DOI, arXiv id, GARUDA id/URL, or a paper URL — to a complete record. " +
+    "Resolve one identifier — a DOI, arXiv id, GARUDA id/URL, `ieee:<articleNumber>` or an ieeexplore.ieee.org/document/<articleNumber> URL, or a paper URL — to a complete record. " +
     "Fans out across Crossref, OpenAlex, Semantic Scholar (and arXiv for arXiv ids), merges fields by " +
     "provider quality, and returns the full untruncated abstract.",
-  promptSnippet: "Resolve a DOI, arXiv id, GARUDA id/URL, or paper URL to a full paper record",
+  promptSnippet:
+    "Resolve a DOI, arXiv id, GARUDA id/URL, `ieee:<articleNumber>` or an ieeexplore.ieee.org/document/<articleNumber> URL, or paper URL to a full paper record",
   parameters: Type.Object({
-    id: Type.String({ description: "DOI, arXiv id, GARUDA id/URL, or a URL to resolve." }),
+    id: Type.String({
+      description:
+        "DOI, arXiv id, GARUDA id/URL, `ieee:<articleNumber>` or an ieeexplore.ieee.org/document/<articleNumber> URL, or a URL to resolve.",
+    }),
   }),
   outputSchema: Type.Object({
     paper: Paper,
