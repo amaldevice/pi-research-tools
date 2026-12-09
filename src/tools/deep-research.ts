@@ -2,7 +2,8 @@ import { Type } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { BlockedAddressCheck } from "../fetch/http-client.js";
 import { HttpStatusError } from "../fetch/http-client.js";
-import { readFullTextPage } from "../fetch/page-read.js";
+import { readFullTextPage, type FullTextPage } from "../fetch/page-read.js";
+import { sharedPageCache, type PageCache } from "../fetch/page-cache.js";
 import { UNTRUSTED_WEB_BANNER, hintFor } from "../render.js";
 import {
   ENGINE_ERROR_KINDS,
@@ -40,6 +41,12 @@ export interface DeepResearchDeps {
   searchWeb?: (params: WebSearchParams) => ReturnType<typeof searchWeb>;
   /** Per-page read deadline in ms; defaults to 10s. */
   pageTimeoutMs?: number;
+  /**
+   * Shared page cache: pages that contributed a returned Passage are stored
+   * here (full extracted text + title) so a follow-up `fetch_page` costs no
+   * download. Defaults to the shared singleton.
+   */
+  pageCache?: PageCache;
 }
 
 /** Mirror fetch_page's maxChars convention: default when unset/invalid, clamped to the maximum. */
@@ -364,6 +371,8 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
       const skippedResults = search.payload.results.slice(MAX_PAGES);
       const sourcesInOrder: CandidateSource[] = [];
       const chunks: Chunk[] = [];
+      /** Full text of successfully read (non-thin) pages by candidate index, for the page cache. */
+      const readPages = new Map<number, { requestedUrl: string; page: FullTextPage }>();
       let pagesRead = 0;
 
       for (const [pageIndex, result] of attempted.entries()) {
@@ -391,6 +400,7 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
           } else {
             base.title = page.title || base.title;
             sourcesInOrder.push(base);
+            readPages.set(pageIndex, { requestedUrl: result.url, page });
             chunks.push(...chunkText(page.text, pageIndex, chunks.length, false));
           }
         } catch (error) {
@@ -542,6 +552,16 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
       }
       if (current.length < kept.length) {
         payload = buildPayload(toPassages(current), kept.length - current.length);
+      }
+
+      // Page cache: only pages behind a RETURNED Passage (after the floor,
+      // caps and the maxChars drop above) are stored, with their full text.
+      // Snippet-status and failed pages have no full text and are never
+      // cached; pages whose Passages were all dropped are not stored either.
+      const pageCache = deps.pageCache ?? sharedPageCache;
+      for (const pageIndex of new Set(current.map((item) => item.chunk.pageIndex))) {
+        const read = readPages.get(pageIndex);
+        if (read) pageCache.put(read.requestedUrl, read.page);
       }
 
       const gathered = payload.passages.length > 0;
