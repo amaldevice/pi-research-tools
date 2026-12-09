@@ -9,8 +9,8 @@ exact-pinned `dependencies`. Recorded in the closed ticket
 
 - All four load through dynamic `import()` on first use, so `academic_search` and `cite` pay no
   startup cost. `unpdf` loads only when a PDF arrives.
-- The CLI bundle keeps them external, so `dist/cli.mjs` stays near 0.4 MB and resolves them from the
-  package's own `node_modules`.
+- The CLI bundle keeps them external, so `dist/cli.mjs` stays near 0.45 MB (454,698 bytes at
+  v0.2.0) and resolves them from the package's own `node_modules`.
 - Cost: about 14 MB installed (defuddle stack 11.7 MB, `unpdf` 2.5 MB). pi-web-access already carries
   the same libraries.
 
