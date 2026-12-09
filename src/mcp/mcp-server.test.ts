@@ -9,8 +9,12 @@ import { afterEach, describe, expect, it } from "vitest";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const SERVER_ARGS = ["--import", "./scripts/register-ts.mjs", "src/cli-main.ts", "mcp"];
+const CORE_FIVE = ["search_web", "fetch_page", "deep_research", "academic_search", "paper_detail"];
 
-async function fakeSearxng(status = 200): Promise<{ url: string; close(): Promise<void> }> {
+async function fakeSearxng(
+  status = 200,
+  resultUrl = "https://example.com/fake",
+): Promise<{ url: string; close(): Promise<void> }> {
   const server: Server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     if (url.pathname !== "/search") {
@@ -27,8 +31,8 @@ async function fakeSearxng(status = 200): Promise<{ url: string; close(): Promis
         results: [
           {
             title: "Fake Result",
-            url: "https://example.com/fake",
-            content: "fake snippet text",
+            url: resultUrl,
+            content: "fake snippet text about widgets",
             publishedDate: "2026-12-01",
           },
         ],
@@ -66,8 +70,8 @@ afterEach(async () => {
   fake = undefined;
 });
 
-async function startFake(status = 200) {
-  fake = await fakeSearxng(status);
+async function startFake(status = 200, resultUrl?: string) {
+  fake = await fakeSearxng(status, resultUrl);
   return fake.url;
 }
 
@@ -88,7 +92,7 @@ describe("pi-research mcp via official SDK clients (#116)", () => {
     await client.connect(transport);
 
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name)).toEqual(["search_web"]);
+    expect(tools.map((t) => t.name)).toEqual(CORE_FIVE);
     expect(tools[0].description!.length).toBeLessThanOrEqual(300);
     expect(tools[0].inputSchema.type).toBe("object");
     expect(tools[0].inputSchema.required).toContain("query");
@@ -141,7 +145,7 @@ describe("pi-research mcp via official SDK clients (#116)", () => {
 
     const listed = await client.listTools();
     const tools = listed.tools;
-    expect(tools.map((t) => t.name)).toEqual(["search_web"]);
+    expect(tools.map((t) => t.name)).toEqual(CORE_FIVE);
     expect(tools[0].description!.length).toBeLessThanOrEqual(300);
 
     const result = await client.callTool({
@@ -171,8 +175,8 @@ class RawServer {
   waiters: Array<{ resolve: (r: RawResponse) => void }> = [];
   queued: RawResponse[] = [];
 
-  constructor(env: Record<string, string>) {
-    this.proc = spawn(process.execPath, SERVER_ARGS, {
+  constructor(env: Record<string, string>, args: string[] = SERVER_ARGS) {
+    this.proc = spawn(process.execPath, args, {
       cwd: ROOT,
       env,
       stdio: ["pipe", "pipe", "pipe"],
@@ -227,12 +231,55 @@ class RawServer {
   }
 }
 
-async function startRaw(status = 200) {
-  const url = await startFake(status);
-  const raw = new RawServer(serverEnv(url));
+async function startRaw(
+  status = 200,
+  opts: { args?: string[]; resultUrl?: string; extraEnv?: Record<string, string> } = {},
+) {
+  const url = await startFake(status, opts.resultUrl);
+  const raw = new RawServer({ ...serverEnv(url), ...opts.extraEnv }, opts.args);
   closers.push(() => raw.kill());
   return raw;
 }
+
+async function initialize(raw: RawServer) {
+  return raw.request({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+      clientInfo: { name: "raw", version: "1" },
+    },
+  });
+}
+
+async function callRaw(raw: RawServer, id: number, name: string, args: Record<string, unknown>) {
+  return raw.request({
+    jsonrpc: "2.0",
+    id,
+    method: "tools/call",
+    params: { name, arguments: args },
+  });
+}
+
+function toolNamesOf(res: RawResponse): string[] {
+  const tools = res.result?.tools as Array<Record<string, any>> | undefined;
+  return (tools ?? []).map((t) => t.name as string);
+}
+
+function contentTextOf(res: RawResponse): string {
+  const content = res.result?.content as Array<{ text: string }> | undefined;
+  return content?.[0]?.text ?? "";
+}
+
+/** Dead-proxy env: provider fetches fail fast offline (Node >=24 NODE_USE_ENV_PROXY). */
+const DEAD_PROXY_ENV = {
+  HTTPS_PROXY: "http://127.0.0.1:9",
+  HTTP_PROXY: "http://127.0.0.1:9",
+  NODE_USE_ENV_PROXY: "1",
+  NO_PROXY: "127.0.0.1,localhost",
+};
 
 const MODERN_META = {
   _meta: {
@@ -377,7 +424,7 @@ describe("pi-research mcp raw transcripts (#116)", () => {
       params: MODERN_META,
     });
     expect(listed.result?.resultType).toBe("complete");
-    expect(listed.result?.tools?.map((t: any) => t.name)).toEqual(["search_web"]);
+    expect(listed.result?.tools?.map((t: any) => t.name)).toEqual(CORE_FIVE);
   }, 30000);
 
   it("modern unsupported version is -32022 naming supported and requested; initialize after modern pin is -32022", async () => {
@@ -454,4 +501,110 @@ describe("pi-research mcp raw transcripts (#116)", () => {
     expect(exitCode).toBe(0);
     closers.pop();
   }, 30000);
+
+  it("default tools/list is the core five; --tools all adds download_paper (6+ tools, 10 total)", async () => {
+    const raw = await startRaw();
+    await initialize(raw);
+    const listed = await raw.request({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
+    const tools = listed.result?.tools as Array<Record<string, any>>;
+    expect(tools.map((t) => t.name)).toEqual(CORE_FIVE);
+    expect(JSON.stringify(tools).length).toBeLessThan(4500);
+    raw.kill();
+    closers.pop();
+
+    const rawAll = await startRaw(200, { args: [...SERVER_ARGS, "--tools", "all"] });
+    await initialize(rawAll);
+    const listedAll = await rawAll.request({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/list",
+      params: {},
+    });
+    const allNames = toolNamesOf(listedAll);
+    expect(allNames).toHaveLength(10);
+    expect(allNames).toContain("download_paper");
+    expect(allNames).toContain("cite");
+    expect(allNames).toContain("snowball");
+  }, 30000);
+
+  it("--tools download_paper alone exposes just it; --tools core,cite,snowball widens the core", async () => {
+    const raw = await startRaw(200, { args: [...SERVER_ARGS, "--tools=download_paper"] });
+    await initialize(raw);
+    const listed = await raw.request({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
+    expect(toolNamesOf(listed)).toEqual(["download_paper"]);
+    raw.kill();
+    closers.pop();
+
+    const rawGroups = await startRaw(200, {
+      args: [...SERVER_ARGS, "--tools", "core,cite,snowball"],
+    });
+    await initialize(rawGroups);
+    const listedGroups = await rawGroups.request({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/list",
+      params: {},
+    });
+    expect(toolNamesOf(listedGroups)).toEqual([...CORE_FIVE, "cite", "snowball"]);
+  }, 30000);
+
+  it("unknown --tools value is a startup error: nonzero exit, stderr mentions it, no protocol output", async () => {
+    const proc = spawn(process.execPath, [...SERVER_ARGS, "--tools", "bogus"], {
+      cwd: ROOT,
+      env: serverEnv("http://127.0.0.1:9"),
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    proc.stdout!.setEncoding("utf8");
+    proc.stderr!.setEncoding("utf8");
+    proc.stdout!.on("data", (c: string) => (stdout += c));
+    proc.stderr!.on("data", (c: string) => (stderr += c));
+    const code = await new Promise<number>((resolve) => proc.once("exit", (c) => resolve(c ?? -1)));
+    expect(code).not.toBe(0);
+    expect(stderr).toContain("bogus");
+    expect(stdout).toBe("");
+  }, 30000);
+
+  it("spawned: fetch_page to a loopback URL is an isError result (address blocked), one channel", async () => {
+    const raw = await startRaw();
+    await initialize(raw);
+    const res = await callRaw(raw, 2, "fetch_page", { url: "http://127.0.0.1:9/page" });
+    expect(res.error).toBeUndefined();
+    expect(res.result?.structuredContent).toBeUndefined();
+    expect(res.result?.isError).toBe(true);
+    const text = contentTextOf(res);
+    expect(text.length).toBeGreaterThan(0);
+    expect(text.length).toBeLessThanOrEqual(32_000);
+  }, 30000);
+
+  it("spawned: deep_research against fake SearXNG with a blocked loopback page returns one-channel Digest-shaped output", async () => {
+    const raw = await startRaw(200, { resultUrl: "http://127.0.0.1:9/page" });
+    await initialize(raw);
+    const res = await callRaw(raw, 2, "deep_research", { query: "widget cache" });
+    expect(res.error).toBeUndefined();
+    expect(res.result?.structuredContent).toBeUndefined();
+    expect(typeof res.result?.isError).toBe("boolean");
+    const text = contentTextOf(res);
+    expect(text.length).toBeLessThanOrEqual(32_000);
+  }, 60000);
+
+  it("spawned: academic_search and paper_detail execute offline via dead-proxy env (isError path, one channel)", async () => {
+    const raw = await startRaw(200, { extraEnv: DEAD_PROXY_ENV });
+    await initialize(raw);
+    const academic = await callRaw(raw, 2, "academic_search", {
+      query: "widgets",
+      provider: "crossref",
+    });
+    expect(academic.error).toBeUndefined();
+    expect(academic.result?.structuredContent).toBeUndefined();
+    expect(typeof academic.result?.isError).toBe("boolean");
+    expect(contentTextOf(academic).length).toBeLessThanOrEqual(32_000);
+
+    const detail = await callRaw(raw, 3, "paper_detail", { id: "10.1234/abc" });
+    expect(detail.error).toBeUndefined();
+    expect(detail.result?.structuredContent).toBeUndefined();
+    expect(typeof detail.result?.isError).toBe("boolean");
+    expect(contentTextOf(detail).length).toBeLessThanOrEqual(32_000);
+  }, 60000);
 });
