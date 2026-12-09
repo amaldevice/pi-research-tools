@@ -255,6 +255,148 @@ outputSchema: Type.Object({
 }
 ```
 
+## `search_web`
+
+Open-web search through **Engines**, one at a time, with a **Fallback** to the next Engine
+on failure or an empty answer (ADR 0004). Web pages, not academic papers — `academic_search`
+is the paper tool. Engines run sequentially, never in parallel, so one query does not spend
+quota on several Engines. Default `auto` order: keyed Engines first (Exa, Tavily, Parallel,
+TinyFish), then keyless (SearXNG when `SEARXNG_URL` is set, Exa MCP). DuckDuckGo is opt-in
+only: it runs when listed in `WEB_SEARCH_ENGINES` or named explicitly. `WEB_SEARCH_ENGINES`
+replaces both the order and the membership of `auto`; keys are read from the environment on
+every call.
+
+```ts
+parameters: Type.Object({
+  query:          Type.String(),
+  numResults:     Type.Optional(Type.Number({ description: "Default 10, max 20." })),
+  engine:         Type.Optional(StringEnum(
+                    ["auto", "exa", "tavily", "parallel", "tinyfish", "searxng", "exa-mcp", "duckduckgo"] as const,
+                    { description: "'auto' walks the Engine order; a named Engine gets no Fallback." })),
+  domains:        Type.Optional(Type.Array(Type.String(), { description: "Only these sites and their subdomains; scheme/www./path stripped." })),
+  excludeDomains: Type.Optional(Type.Array(Type.String(), { description: "These sites and their subdomains are excluded." })),
+  recency:        Type.Optional(StringEnum(["day", "week", "month", "year"] as const)),
+})
+
+export const WebResult = Type.Object({
+  title:         Type.String(),
+  url:           Type.String(),
+  snippet:       Type.String({ description: "Cut at 600 chars." }),
+  engine:        Type.String(),
+  publishedDate: Type.Optional(Type.String({ description: "YYYY-MM-DD when known." })),
+});
+
+outputSchema: Type.Object({
+  query:      Type.String(),
+  engine:     Type.Union([Type.String(), Type.Null()], { description: "Engine that answered, or null when every Engine failed." }),
+  results:    Type.Array(WebResult),
+  fallbacks:  Type.Array(Type.Object({ engine: Type.String(), kind: Type.String(), message: Type.String() })),
+  tried:      Type.Array(Type.String(), { description: "Engines tried, in order." }),
+  filters:    Type.Object({
+                domains: Type.String({ description: "native | client | none" }),
+                recency: Type.String({ description: "native | partial | none" }),
+              }),
+  provenance: Type.Literal("untrusted_web_data"),
+})
+```
+
+Domain filters are re-applied client-side after the Engine answers, so an Engine that
+mis-filters cannot leak off-domain results; a filter that empties the list counts as an
+empty answer and the chain moves on. `filters` records how each filter was enforced for the
+answering Engine. Results are de-duplicated by canonical URL within the answering Engine.
+
+```json
+{
+  "query": "agent-browser release notes",
+  "engine": "exa",
+  "results": [
+    { "title": "agent-browser releases", "url": "https://example.com/releases",
+      "snippet": "…", "engine": "exa", "publishedDate": "2026-12-01" }
+  ],
+  "fallbacks": [{ "engine": "tavily", "kind": "quota", "message": "…" }],
+  "tried": ["tavily", "exa"],
+  "filters": { "domains": "native", "recency": "none" },
+  "provenance": "untrusted_web_data"
+}
+```
+
+**Rendering.** The untrusted-content banner first, then — after a Fallback — one line such as
+`Answered by exa after tavily (quota)`, then numbered results (`### N. title` / `URL:` /
+snippet), matching the paper rendering.
+
+**Errors and states.** An all-empty answer is a success (`isError: false`, `results: []`,
+`engine` set to the Engine that answered empty). The call is `isError: true` only when no
+Engine returned results and at least one failed; the Payload still comes back with
+`engine: null` and `fallbacks` filled. The rendering headline names the most actionable kind
+first (auth, config, quota, rate_limit, blocked, transient, network), with one action hint
+per failed Engine. A named `engine` has no Fallback, is tried even while cooling down, and
+is refused only when it has no key or is `disabled_for_session`.
+
+Each Engine adapter maps its own signals to one of seven kinds; no other code decides a kind.
+State is in memory only (a CLI call is a new process, so every Engine starts `ready`):
+
+| Kind | State | Duration |
+|---|---|---|
+| `auth`, `config` | `disabled_for_session` | until the process restarts or pi reloads |
+| `quota` | `cooling_down` | `Retry-After` if sent, else 1 hour |
+| `rate_limit` | `cooling_down` | `Retry-After` capped at 5 minutes, else 60 seconds |
+| `blocked` | `cooling_down` | 30 minutes |
+| `transient`, `network` | `cooling_down` | 30 seconds |
+| empty answer | no change | none |
+
+Budgets: 8 seconds per Engine, 25 seconds overall, covering the body read. A user cancel
+stops the whole chain.
+
+**CLI.** `pi-research web <query> [--engine <name>] [--num-results N] [--domain D]... [--exclude-domain D]... [--recency day|week|month|year] [--json]`.
+Exit codes: `0` success, `1` tool/runtime error, `2` usage error.
+
+## `fetch_page`
+
+Reads one URL into text: markdown for HTML, plain text for PDF/JSON/XML/other `text/*`.
+Only `http`/`https` public URLs — loopback, private, link-local, metadata and other blocked
+addresses are refused at connection time and on every redirect (at most 5 hops). Bodies are
+capped (5 MB HTML/text, 20 MB and 100 pages for PDF; over the cap is an error) under one
+30-second clock. `browser: true` is explicit opt-in only and renders JavaScript through a
+user-installed `agent-browser` (>= 0.45.0) in a fresh isolated profile — see ADR 0006 for
+the accepted gap (requests Chrome makes itself are not guarded).
+
+```ts
+parameters: Type.Object({
+  url:       Type.String({ description: "http or https URL, no embedded credentials." }),
+  maxChars:  Type.Optional(Type.Number({ description: "Default 20000, max 100000." })),
+  browser:   Type.Optional(Type.Boolean({ description: "Render via agent-browser. Default false." })),
+})
+
+outputSchema: Type.Object({
+  url:         Type.String(),
+  finalUrl:    Type.String({ description: "Final URL after redirects." }),
+  title:       Type.String(),
+  content:     Type.String({ description: "Extracted text, cut at maxChars." }),
+  contentType: Type.String({ description: "Normalized media type of the response." }),
+  truncated:   Type.Boolean(),
+  totalChars:  Type.Number({ description: "Length of the full extracted text, before the cut." }),
+  thin:        Type.Boolean({ description: "True when a 2xx page extracted to under 200 characters — probably needs JavaScript." }),
+  strategy:    Type.Union([Type.Literal("http"), Type.Literal("browser")]),
+  provenance:  Type.Literal("untrusted_web_data"),
+})
+```
+
+**Rendering.** The untrusted-content banner, then a header (`Title:`, `URL: <finalUrl>`, and
+`Truncated: N of M characters` when cut), a `browser: true` suggestion when a thin HTML page
+extracted little and the browser is available, then the content. There is no paging: call
+again with a larger `maxChars` for more.
+
+**Errors.** A failed fetch is `isError: true` with a message and no Payload: `HTTP <status>`
+for a non-2xx response (a Cloudflare challenge on 403/503 is reported as `blocked`, with the
+browser suggestion when available), `Unsupported content type: <media type>` for non-text
+bodies, and `could not fetch <url>: <reason>` otherwise. Browser failures are classified by
+message into `agent-browser <kind>:` with kind `unavailable` (missing/too-old binary, with
+install steps; never a silent fallback to plain HTTP), `navigation`, `timeout`, or `blocked`
+(including a final URL that lands on a blocked address — content is discarded).
+
+**CLI.** `pi-research fetch <url> [--max-chars N] [--browser] [--json]`.
+Exit codes: `0` success, `1` tool/runtime error, `2` usage error.
+
 ## `research_tools`
 
 The only tool the model sees directly. No `outputSchema` — its consumer is the model, not a script,
@@ -271,11 +413,14 @@ Hidden research tools (callable from codemode only):
 - snowball               → tools.snowball({ id: "..." })
 - alpha_search           → tools.alpha_search({ query: "..." })
 - hf_search              → tools.hf_search({ query: "Qwen3", type: "model" })
+- search_web             → tools.search_web({ query: "..." })
+- fetch_page             → tools.fetch_page({ url: "https://example.com" })
 - web_search             → tools.web_search({ query: "..." })
 - fetch_content          → tools.fetch_content({ url: "..." })
 - get_search_content     → tools.get_search_content({ ... })
 - source_check           → tools.source_check({ ... })
 ```
 
-`content` for every data tool renders at most 10 papers as `### N. title` / `URL:` / snippet, and
-appends one line per entry in `errors`. `structuredContent` carries all fields regardless.
+`content` for every paper data tool renders at most 10 papers as `### N. title` / `URL:` / snippet, and
+appends one line per entry in `errors`. `search_web` uses the same numbered layout over its
+results (see its Rendering above); `fetch_page` renders its header plus content. `structuredContent` carries all fields regardless.
