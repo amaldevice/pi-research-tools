@@ -17,7 +17,7 @@ Pick the row that matches your agent.
 ```bash
 pi install git:github.com/amaldevice/pi-research-tools        # all projects
 pi install git:github.com/amaldevice/pi-research-tools -l     # this project only
-pi install git:github.com/amaldevice/pi-research-tools@v0.2.0 # pin a release tag
+pi install git:github.com/amaldevice/pi-research-tools@v0.3.0 # pin a release tag
 pi -e git:github.com/amaldevice/pi-research-tools             # one session, nothing saved
 ```
 
