@@ -619,3 +619,151 @@ describe("deep_research depth, queries and page choice (#111)", () => {
     expect(payload.sources.some((s) => s.url.includes("tv-q-four"))).toBe(true);
   });
 });
+
+describe("deep_research mechanical expansion (#112)", () => {
+  function readAll() {
+    const readOrder: string[] = [];
+    const readPage = async (url: string) => {
+      readOrder.push(url);
+      return {
+        title: url,
+        text: syntheticText(url.replace(/[^a-z0-9]/gi, "")),
+        contentType: "text/markdown",
+        finalUrl: url,
+      };
+    };
+    return { readOrder, readPage };
+  }
+
+  it("quick runs the question verbatim only, as origin caller", async () => {
+    const { calls, searchWeb } = stubSearchWeb(() => []);
+    const { readPage } = readAll();
+    const { payload } = await runSynthetic(syntheticTool({ searchWeb, readPage }), {
+      query: "How does the widget cache work?",
+      depth: "quick",
+    });
+
+    expect(payload.subQueries).toEqual([
+      { text: "How does the widget cache work?", origin: "caller" },
+    ]);
+    expect(calls.map((c) => c.query)).toEqual(["How does the widget cache work?"]);
+  });
+
+  it("standard expands a plain question to verbatim + keyword form", async () => {
+    const { calls, searchWeb } = stubSearchWeb(() => []);
+    const { readPage } = readAll();
+    const { payload } = await runSynthetic(syntheticTool({ searchWeb, readPage }), {
+      query: "How does the widget cache work?",
+      depth: "standard",
+    });
+
+    expect(payload.subQueries).toEqual([
+      { text: "How does the widget cache work?", origin: "caller" },
+      { text: "widget cache work", origin: "expanded" },
+    ]);
+    expect(calls.map((c) => c.query)).toEqual([
+      "How does the widget cache work?",
+      "widget cache work",
+    ]);
+  });
+
+  it("standard adds a quoted-identifier form for capitalised and digit tokens, capped at 3", async () => {
+    const { searchWeb } = stubSearchWeb(() => []);
+    const { readPage } = readAll();
+    const { payload } = await runSynthetic(syntheticTool({ searchWeb, readPage }), {
+      query: "What is PostgreSQL GPT-4 latency?",
+      depth: "standard",
+    });
+
+    expect(payload.subQueries).toEqual([
+      { text: "What is PostgreSQL GPT-4 latency?", origin: "caller" },
+      { text: "PostgreSQL GPT-4 latency", origin: "expanded" },
+      { text: '"PostgreSQL"', origin: "expanded" },
+    ]);
+  });
+
+  it("drops the keyword form when fewer than 2 tokens remain", async () => {
+    const { searchWeb } = stubSearchWeb(() => []);
+    const { readPage } = readAll();
+    const { payload } = await runSynthetic(syntheticTool({ searchWeb, readPage }), {
+      query: "What is it?",
+      depth: "standard",
+    });
+
+    expect(payload.subQueries).toEqual([{ text: "What is it?", origin: "caller" }]);
+  });
+
+  it("never produces site: or appended year variants", async () => {
+    const { calls, searchWeb } = stubSearchWeb(() => []);
+    const { readPage } = readAll();
+    const { payload } = await runSynthetic(syntheticTool({ searchWeb, readPage }), {
+      query: "What is the best widget cache library in 2024?",
+      depth: "deep",
+    });
+
+    for (const sq of payload.subQueries) {
+      expect(sq.text).not.toMatch(/site:/i);
+      expect(sq.text).not.toContain("2025");
+    }
+    expect(calls.map((c) => c.query)).toEqual(payload.subQueries.map((s) => s.text));
+  });
+
+  it("deep runs a feedback round after round 1, joining fusion within the 5 cap", async () => {
+    const question = "How does widget cache tuning work?";
+    const snippet = "zebra zebra zebra apple apple mango orchard";
+    const { calls, searchWeb } = stubSearchWeb((q) => [
+      {
+        title: q,
+        url: `https://${q.replace(/[^a-z0-9]/gi, "")}.example/p`,
+        snippet,
+        engine: "stub",
+      },
+    ]);
+    const { readOrder, readPage } = readAll();
+    const { payload } = await runSynthetic(syntheticTool({ searchWeb, readPage }), {
+      query: question,
+      depth: "deep",
+    });
+
+    const expectedFeedback = [`${question} zebra apple`, `${question} zebra apple mango`];
+    expect(payload.subQueries).toEqual([
+      { text: question, origin: "caller" },
+      { text: "widget cache tuning work", origin: "expanded" },
+      { text: expectedFeedback[0], origin: "expanded" },
+      { text: expectedFeedback[1], origin: "expanded" },
+    ]);
+    expect(payload.stats.subQueries).toBeLessThanOrEqual(5);
+    // Feedback searches are issued only after both first-round searches.
+    expect(calls.map((c) => c.query)).toEqual([
+      question,
+      "widget cache tuning work",
+      ...expectedFeedback,
+    ]);
+    for (const c of calls) expect(c.signal).toBe(calls[0].signal);
+    // Feedback results are read like any other Sub-query's (they join fusion).
+    expect(readOrder.some((u) => u.includes("zebraapplemango"))).toBe(true);
+  });
+
+  it("caller queries are never rewritten and trigger no expansion or feedback at deep", async () => {
+    const { calls, searchWeb } = stubSearchWeb((q) => [
+      {
+        title: q,
+        url: `https://${q.replace(/[^a-z0-9]/gi, "")}.example/p`,
+        snippet: "zebra zebra zebra",
+        engine: "stub",
+      },
+    ]);
+    const { readPage } = readAll();
+    const { payload } = await runSynthetic(syntheticTool({ searchWeb, readPage }), {
+      query: "How does PostgreSQL GPT-4 work?",
+      depth: "deep",
+      queries: ["alpha query", "bravo query"],
+    });
+
+    expect(payload.subQueries).toEqual([
+      { text: "alpha query", origin: "caller" },
+      { text: "bravo query", origin: "caller" },
+    ]);
+    expect(calls.map((c) => c.query)).toEqual(["alpha query", "bravo query"]);
+  });
+});
