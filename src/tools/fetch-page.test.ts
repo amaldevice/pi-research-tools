@@ -449,6 +449,16 @@ describe("fetch_page caps, errors and timing", () => {
     expect(textOf(result)).toContain(`Truncated: 10 of ${LONG.length} characters`);
   });
 
+  it("page longer than maxChars still returns the truncated text and totalChars it returned before", async () => {
+    // /huge serves 100,050 chars — longer than the 100,000 fetch_page maximum.
+    const result = await testTool().execute("t", { url: `${base}/huge`, maxChars: 999999 });
+    const payload = payloadOf(result);
+    expect(payload.content).toBe("y".repeat(100000));
+    expect(payload.truncated).toBe(true);
+    expect(payload.totalChars).toBe(100050);
+    expect(textOf(result)).toContain("Truncated: 100000 of 100050 characters");
+  });
+
   it("defaults maxChars to 20000 and clamps to 100000", async () => {
     const tool = testTool();
     const huge = payloadOf(await tool.execute("t", { url: `${base}/huge` }));
