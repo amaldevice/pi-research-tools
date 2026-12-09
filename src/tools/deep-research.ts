@@ -20,6 +20,7 @@ import {
 } from "../types.js";
 import { searchWeb, type WebSearchParams } from "../web-search.js";
 import { messageOf } from "../errors.js";
+import { expandQuestion, feedbackSubQueries, type SubQueryDraft } from "./deep-expansion.js";
 
 export type { DeepResearchPayloadType as DeepResearchPayload };
 
@@ -39,9 +40,9 @@ export type DeepDepth = "quick" | "standard" | "deep";
 
 /**
  * The depth table (#107 Pipeline, #111): mechanical Sub-query cap, pages read,
- * wall clock, read concurrency, PDF cap. The wall clock is enforced by #113;
- * until #112 lands mechanical expansion, a call with no caller `queries`
- * runs the query verbatim (1 Sub-query) at every depth.
+ * wall clock, read concurrency, PDF cap. The wall clock is enforced by #113.
+ * With no caller `queries`, #112 expands the question mechanically up to
+ * `subQueryCap` (deep adds its feedback round after first-round results).
  */
 export const DEEP_DEPTHS: Record<
   DeepDepth,
@@ -531,13 +532,15 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
         };
       }
 
-      // Caller Sub-queries always run in full; with none, the query runs
-      // verbatim at every depth until #112 adds mechanical expansion. The
-      // query itself stays origin "caller" (as in the #110 tracer).
-      const subQueries =
+      // Caller Sub-queries always run in full and are never rewritten; with
+      // none, the question is expanded mechanically (#112). The verbatim
+      // question keeps origin "caller" (as in the #110 tracer); generated
+      // forms are "expanded". Drafts carry a round for the deep feedback
+      // round (and future academic exclusion) but round is not in the Payload.
+      const subQueries: SubQueryDraft[] =
         callerQueries.length > 0
-          ? callerQueries.map((text) => ({ text, origin: "caller" as const }))
-          : [{ text: params.query, origin: "caller" as const }];
+          ? callerQueries.map((text) => ({ text, origin: "caller" as const, round: 1 as const }))
+          : expandQuestion(params.query, depthName);
 
       // One shared abort signal for the whole search phase, derived from the
       // caller's. Engine cooldown state lives in the shared in-memory module
@@ -546,17 +549,37 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
       if (signal?.aborted) searchController.abort();
       signal?.addEventListener("abort", () => searchController.abort(), { once: true });
 
-      const searches = await mapPool(subQueries, SEARCH_CONCURRENCY, (sq) =>
-        runSearch({
-          query: sq.text,
-          numResults: 10,
-          engine: "auto",
-          domains: params.domains,
-          excludeDomains: params.excludeDomains,
-          recency: params.recency,
-          signal: searchController.signal,
-        }),
-      );
+      const runSearches = (list: SubQueryDraft[]) =>
+        mapPool(list, SEARCH_CONCURRENCY, (sq) =>
+          runSearch({
+            query: sq.text,
+            numResults: 10,
+            engine: "auto",
+            domains: params.domains,
+            excludeDomains: params.excludeDomains,
+            recency: params.recency,
+            signal: searchController.signal,
+          }),
+        );
+
+      const searches = await runSearches(subQueries);
+
+      // Deep feedback round (#112): after first-round results arrive, append
+      // the top-scoring snippet terms to the question for up to 2 more
+      // Sub-queries (5 total), through the same search machinery.
+      if (depthName === "deep" && callerQueries.length === 0) {
+        const snippets = searches.flatMap((s) => s.payload.results.map((r) => r.snippet ?? ""));
+        const feedback = feedbackSubQueries(
+          params.query,
+          snippets,
+          subQueries.map((sq) => sq.text),
+          depthCfg.subQueryCap - subQueries.length,
+        );
+        if (feedback.length > 0) {
+          subQueries.push(...feedback);
+          searches.push(...(await runSearches(feedback)));
+        }
+      }
       const anySearchFailed = searches.some((s) => s.isError);
 
       // Page choice: merge by canonical URL, reciprocal-rank fusion across
@@ -762,7 +785,7 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
         }));
         return {
           query: params.query,
-          subQueries,
+          subQueries: subQueries.map(({ text, origin }) => ({ text, origin })),
           depth: depthName,
           sourceKinds: ["web"],
           passages: renumbered,
