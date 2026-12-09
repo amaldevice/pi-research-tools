@@ -24,6 +24,7 @@ export type ToolMap = {
   alpha: CliTool;
   hf: CliTool;
   download: CliTool;
+  fetch: CliTool;
 };
 
 export interface CliOutput {
@@ -95,6 +96,10 @@ const SPECS = {
     options: [{ flag: "--type", key: "type", kind: "enum", values: TYPES }, NUM_RESULTS],
   },
   download: { arg: { name: "paperId", key: "paperId" }, options: [] },
+  fetch: {
+    arg: { name: "url", key: "url" },
+    options: [{ flag: "--max-chars", key: "maxChars", kind: "number" }],
+  },
 } satisfies Record<string, CmdSpec>;
 
 type Command = keyof typeof SPECS;
@@ -109,6 +114,7 @@ Usage:
   pi-research alpha <query> [--mode semantic|keyword|agentic|both|all]
   pi-research hf <query> [--type model|dataset|space|all] [--num-results N]
   pi-research download <paperId>
+  pi-research fetch <url> [--max-chars N]
 
 Global flags:
   --json        Print the structured payload as pretty JSON instead of the rendering
@@ -175,6 +181,7 @@ async function defaultTools(): Promise<ToolMap> {
     { alphaSearchTool },
     { hfSearchTool },
     { downloadPaperTool },
+    { fetchPageTool },
   ] = await Promise.all([
     import("./tools/academic-search.js"),
     import("./tools/paper-detail.js"),
@@ -183,6 +190,7 @@ async function defaultTools(): Promise<ToolMap> {
     import("./tools/alpha-search.js"),
     import("./tools/hf-search.js"),
     import("./tools/download-paper.js"),
+    import("./tools/fetch-page.js"),
   ]);
   return {
     search: academicSearchTool,
@@ -192,6 +200,7 @@ async function defaultTools(): Promise<ToolMap> {
     alpha: alphaSearchTool,
     hf: hfSearchTool,
     download: downloadPaperTool,
+    fetch: fetchPageTool,
   };
 }
 

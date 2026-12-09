@@ -79,4 +79,21 @@ export interface FetchResult {
   error?: string;
 }
 
+/** Payload returned by fetch_page; also its declared outputSchema (spec #60). */
+export const FetchPagePayload = Type.Object({
+  url: Type.String(),
+  finalUrl: Type.String({ description: "Final URL after redirects." }),
+  title: Type.String(),
+  content: Type.String(),
+  contentType: Type.String({ description: "Normalized media type of the response." }),
+  truncated: Type.Boolean(),
+  totalChars: Type.Number({
+    description: "Length of the full extracted text, before the maxChars cut.",
+  }),
+  thin: Type.Boolean({ description: "True when a 2xx page extracted to under 200 characters." }),
+  strategy: Type.Literal("http"),
+  provenance: Type.Literal("untrusted_web_data"),
+});
+export type FetchPagePayload = Static<typeof FetchPagePayload>;
+
 export type RecencyFilter = "day" | "week" | "month" | "year";

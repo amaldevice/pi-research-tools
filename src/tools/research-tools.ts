@@ -48,7 +48,13 @@ const PACKAGE_TOOL_NAMES = [
   "snowball",
   "alpha_search",
   "hf_search",
+  "fetch_page",
 ];
+
+/** One usage example for fetch_page in the pointer listing; other tools use the generic form. */
+const TOOL_EXAMPLES: Record<string, string> = {
+  fetch_page: "tools.fetch_page({ url: 'https://example.com' })",
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -148,7 +154,9 @@ function createPointerDefinition(listHostTools: () => Array<{ name: string }>) {
         .map((tool) => tool.name)
         .filter((name) => isHidden(name, hidden))
         .sort();
-      const lines = registered.map((name) => `- ${name} → tools.${name}(...)`).join("\n");
+      const lines = registered
+        .map((name) => `- ${name} → ${TOOL_EXAMPLES[name] ?? `tools.${name}(...)`}`)
+        .join("\n");
       return {
         content: [
           {
