@@ -1,5 +1,28 @@
-import type { Paper, ProviderError, WebSearchPayload } from "./types.js";
+import { ENGINE_ERROR_KINDS, type Paper, type ProviderError, type WebSearchPayload } from "./types.js";
 import { renderErrors } from "./errors.js";
+
+/** One action hint per failed Engine, keyed by its error kind (ADR 0004 ranking below). */
+function hintFor(fallback: WebSearchPayload["fallbacks"][number]): string {
+  const envVar = /set ([A-Z][A-Z0-9_]*) to use/.exec(fallback.message)?.[1];
+  switch (fallback.kind) {
+    case "auth":
+      return envVar ? `set ${envVar}` : "set a valid API key for this Engine";
+    case "config":
+      return "fix this Engine's configuration";
+    case "quota":
+      return "wait for the quota to reset, or set a key with quota";
+    case "rate_limit":
+      return "wait a short while, then retry";
+    case "blocked":
+      return "wait before retrying this Engine";
+    case "transient":
+      return "retry shortly; the service may be recovering";
+    case "network":
+      return "check connectivity and retry shortly";
+    default:
+      return "check this Engine and retry";
+  }
+}
 
 /** The single rendering shared by every tool that returns Paper[]. */
 export function renderPapers(papers: Paper[], errors: ProviderError[]): string {
@@ -33,7 +56,28 @@ export function renderWebSearch(payload: WebSearchPayload): string {
   }
 
   if (!payload.engine) {
-    lines.push(...payload.fallbacks.map((f) => `Error: [${f.engine}] ${f.message} (${f.kind})`));
+    // Headline: the most actionable kind first (auth, config, quota,
+    // rate_limit, blocked, transient, network), then one hint per Engine.
+    const headline = payload.fallbacks.reduce<typeof payload.fallbacks[number] | undefined>(
+      (best, f) =>
+        !best ||
+        ENGINE_ERROR_KINDS.indexOf(f.kind as (typeof ENGINE_ERROR_KINDS)[number]) <
+          ENGINE_ERROR_KINDS.indexOf(best.kind as (typeof ENGINE_ERROR_KINDS)[number])
+          ? f
+          : best,
+      undefined,
+    );
+    lines.push(
+      headline
+        ? `Error: ${headline.kind} from ${headline.engine}: ${headline.message}`
+        : "Error: no web search engine could answer",
+    );
+    lines.push("");
+    lines.push(
+      ...payload.fallbacks.map(
+        (f) => `[${f.engine}] ${f.message} (${f.kind}) — ${hintFor(f)}`,
+      ),
+    );
     return lines.join("\n").trim();
   }
 
