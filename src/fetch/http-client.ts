@@ -17,7 +17,12 @@ export type BlockedAddressCheck = (hostOrAddress: string) => boolean;
 export interface SafeFetchOptions {
   isBlockedAddress?: BlockedAddressCheck;
   timeoutMs?: number;
-  maxBytes?: number;
+  /**
+   * Post-decompression byte cap. A function picks the cap from the response
+   * Content-Type header (known before the body is read), so routes with
+   * different caps (text vs PDF) stream under their own limit.
+   */
+  maxBytes?: number | ((contentType: string | undefined) => number);
   signal?: AbortSignal;
 }
 
@@ -212,7 +217,12 @@ export async function safeFetch(
       }
       let body: Buffer;
       try {
-        body = await readBody(response, maxBytes);
+        const rawType = response.headers["content-type"];
+        const cap =
+          typeof maxBytes === "function"
+            ? maxBytes(Array.isArray(rawType) ? rawType[0] : rawType)
+            : maxBytes;
+        body = await readBody(response, cap);
       } catch (error) {
         throw failure(error);
       }
