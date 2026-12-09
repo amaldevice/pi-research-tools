@@ -47,6 +47,9 @@ function stubEngines(searxng: Handler) {
   vi.stubEnv("EXA_API_KEY", "exa-key");
   vi.stubEnv("TAVILY_API_KEY", "tavily-key");
   vi.stubEnv("PARALLEL_API_KEY", "parallel-key");
+  // TinyFish (#71) sits before SearXNG in `auto`; leaving it keyless keeps
+  // these SearXNG tests focused (its no-key Fallback is asserted in auto).
+  vi.stubEnv("TINYFISH_API_KEY", "");
   vi.stubEnv("SEARXNG_URL", "https://searx.example/");
   vi.stubEnv("WEB_SEARCH_ENGINES", "");
   return { fetchMock, calls };
@@ -329,7 +332,7 @@ describe("search_web with SearXNG (#72)", () => {
     expect(result.structuredContent?.filters).toEqual({ domains: "none", recency: "native" });
   });
 
-  it("sits after Parallel in the default order: auto falls back exa -> tavily -> parallel -> searxng", async () => {
+  it("sits after TinyFish (and before Exa MCP) in the default order: auto falls back ... -> parallel -> searxng", async () => {
     const { calls } = stubEngines(() => searxngOk());
     const result = await searchWebTool.execute("c", { query: "q" });
     expect(result.isError).toBe(false);
@@ -341,6 +344,7 @@ describe("search_web with SearXNG (#72)", () => {
         { engine: "exa", kind: "quota", message: "no credits" },
         { engine: "tavily", kind: "quota", message: "tavily quota" },
         { engine: "parallel", kind: "quota", message: "no credit" },
+        { engine: "tinyfish", kind: "auth" },
       ],
     });
     expect(result.content[0].text).toContain("Answered by searxng after exa (quota)");

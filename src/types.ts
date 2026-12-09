@@ -91,7 +91,7 @@ export const FetchPagePayload = Type.Object({
     description: "Length of the full extracted text, before the maxChars cut.",
   }),
   thin: Type.Boolean({ description: "True when a 2xx page extracted to under 200 characters." }),
-  strategy: Type.Literal("http"),
+  strategy: Type.Union([Type.Literal("http"), Type.Literal("browser")]),
   provenance: Type.Literal("untrusted_web_data"),
 });
 export type FetchPagePayload = Static<typeof FetchPagePayload>;

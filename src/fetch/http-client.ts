@@ -46,7 +46,7 @@ export class HttpStatusError extends Error {
 }
 
 /** Validate one URL (initial or redirect target): http(s) only, no embedded credentials, not blocked. */
-function validateUrl(raw: string, check: BlockedAddressCheck): URL {
+export function validateUrl(raw: string, check: BlockedAddressCheck): URL {
   let url: URL;
   try {
     url = new URL(raw);
