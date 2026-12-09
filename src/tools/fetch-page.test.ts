@@ -55,6 +55,48 @@ beforeAll(async () => {
         return send(403, "forbidden", "text/plain");
       case "/binary":
         return send(200, Buffer.from([0x89, 0x50]), "image/png");
+      case "/html-docs":
+        return send(
+          200,
+          `<!doctype html><html><head><title>Widget Reference</title></head><body>
+<nav>nav junk navigation</nav>
+<main><h1>Widget Reference</h1>
+<p>The widget renders tabular data for readers. See <a href="/guide">the guide</a> and
+<a href="https://example.org/abs">the absolute page</a> for the full manual today.</p>
+<pre><code>const answer = 42;</code></pre>
+<pre>plain preformatted block</pre>
+<table><thead><tr><th>Name</th><th>Value</th></tr></thead>
+<tbody><tr><td>alice</td><td>1</td></tr><tr><td>bob</td><td>2</td></tr></tbody></table>
+</main><footer>footer junk</footer></body></html>`,
+          "text/html; charset=utf-8",
+        );
+      case "/html-blog":
+        return send(
+          200,
+          `<!doctype html><html><head><title>My Blog Post</title></head><body>
+<header>blog header junk</header>
+<article><h1>Imports, finally understood</h1>
+<p>Today I learned how imports work in practice, and it changes how I write small tools every day.</p>
+<h2>Imports</h2>
+<p>Read the <a href="other-post">previous post</a> first, then run the snippet below in your terminal.</p>
+<pre>import thing from "thing";
+thing.doWork();</pre>
+<ul><li>first point</li><li>second point</li></ul>
+</article></body></html>`,
+          "text/html",
+        );
+      case "/xhtml":
+        return send(
+          200,
+          `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>XHTML Page</title></head><body><main><h1>XHTML body heading</h1><p>${LONG}</p></main></body></html>`,
+          "application/xhtml+xml",
+        );
+      case "/html-thin":
+        return send(
+          200,
+          `<!doctype html><html><head><title>SPA Shell</title><script src="/app.js"></script></head><body><div id="app"></div></body></html>`,
+          "text/html",
+        );
       case "/html":
         return send(200, "<html><body>hi</body></html>", "text/html");
       case "/pdf":
@@ -168,7 +210,6 @@ describe("fetch_page text routing", () => {
     const tool = testTool();
     for (const [path, type] of [
       ["/binary", "image/png"],
-      ["/html", "text/html"],
       ["/pdf", "application/pdf"],
     ] as const) {
       const result = await tool.execute("t", { url: `${base}${path}` });
@@ -181,6 +222,52 @@ describe("fetch_page text routing", () => {
     const payload = payloadOf(await testTool().execute("t", { url: `${base}/thin` }));
     expect(payload.thin).toBe(true);
     expect(payload.totalChars).toBe(2);
+  });
+});
+
+describe("fetch_page HTML extraction", () => {
+  it("extracts a docs page: title, code fences, table, absolute links", async () => {
+    const result = await testTool().execute("t", { url: `${base}/html-docs` });
+    expect(result.isError).toBeFalsy();
+    const payload = payloadOf(result);
+    expect(payload.contentType).toBe("text/html");
+    expect(payload.title).toBe("Widget Reference");
+    expect(payload.thin).toBe(false);
+    expect(payload.content).toContain("```");
+    expect(payload.content).toContain("const answer = 42;");
+    expect(payload.content).toContain("plain preformatted block");
+    expect(payload.content).toContain("| Name | Value |");
+    expect(payload.content).toContain("| alice | 1 |");
+    expect(payload.content).toContain(`[the guide](${base}/guide)`);
+    expect(payload.content).toContain("[the absolute page](https://example.org/abs)");
+    expect(textOf(result)).toContain("Title: Widget Reference");
+  });
+
+  it("extracts a blog page: title from document, code block, resolved link", async () => {
+    const payload = payloadOf(await testTool().execute("t", { url: `${base}/html-blog` }));
+    expect(payload.title).toBe("My Blog Post");
+    expect(payload.content).toContain("Imports, finally understood");
+    expect(payload.content).toContain("```");
+    expect(payload.content).toContain('import thing from "thing";');
+    expect(payload.content).toContain(`[previous post](${base}/other-post)`);
+  });
+
+  it("extracts XHTML responses to markdown", async () => {
+    const payload = payloadOf(await testTool().execute("t", { url: `${base}/xhtml` }));
+    expect(payload.contentType).toBe("application/xhtml+xml");
+    expect(payload.title).toBe("XHTML Page");
+    expect(payload.content).toContain("XHTML body heading");
+    expect(payload.content).toContain("Maisie the cat sat on the mat");
+  });
+
+  it("flags a thin extracted page and adds a Rendering note about JavaScript", async () => {
+    const result = await testTool().execute("t", { url: `${base}/html-thin` });
+    expect(result.isError).toBeFalsy();
+    const payload = payloadOf(result);
+    expect(payload.thin).toBe(true);
+    expect(payload.totalChars).toBeLessThan(200);
+    const rendered = textOf(result);
+    expect(rendered).toMatch(/Rendering:.*little text.*JavaScript/i);
   });
 });
 
