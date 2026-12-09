@@ -1,14 +1,16 @@
 import { exaEngine, type WebEngine } from "./exa.js";
+import { tavilyEngine } from "./tavily.js";
 
 export type { EngineSearchRequest, WebEngine } from "./exa.js";
 export { EngineFailure } from "./exa.js";
+export { resetEngineState } from "./state.js";
 
 /**
  * The Engine registry, mirroring the academic Provider registry: one adapter
- * per Engine, registered here. The fallback chain (#64) and later Engines
- * (#70-#74) plug in by adding an entry; `auto` order is this array's order.
+ * per Engine, registered here. Later Engines (#70-#74) plug in by adding an
+ * entry; `auto` order is this array's order.
  */
-export const ENGINES: readonly WebEngine[] = [exaEngine];
+export const ENGINES: readonly WebEngine[] = [exaEngine, tavilyEngine];
 
 export const WEB_ENGINE_NAMES: string[] = ENGINES.map((engine) => engine.name);
 
