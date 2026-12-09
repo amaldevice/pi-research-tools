@@ -1,6 +1,6 @@
 # pi-research-tools
 
-Academic paper research for coding agents. Searches arXiv, Semantic Scholar, OpenAlex, Crossref, GARUDA and IEEE in one call, resolves a DOI or arXiv id into one record, and formats citations. It also searches the open web through a chain of search Engines with fallback, and reads a URL as text. It ships as a [pi](https://github.com/earendil-works/pi) extension and as a `pi-research` CLI that any agent with a shell tool can run.
+Academic paper research for coding agents. Searches arXiv, Semantic Scholar, OpenAlex, Crossref, GARUDA and IEEE in one call, resolves a DOI or arXiv id into one record, and formats citations. It also searches the open web through a chain of search Engines with Fallback, and reads a URL as text. It ships as a [pi](https://github.com/earendil-works/pi) extension and as a `pi-research` CLI that any agent with a shell tool can run.
 
 ## Install
 
@@ -61,7 +61,7 @@ pi-research web "agent-browser release notes" --num-results 5
 pi-research fetch https://example.com/article
 ```
 
-`search` stays the academic search; `web` searches the open web and `fetch` reads one URL. `pi-research --help` lists every subcommand and flag. Add `--json` for the Payload. Results go to stdout and errors to stderr. Exit codes: `0` success, `1` tool or runtime error, `2` usage error.
+`pi-research --help` lists every subcommand and flag — including `--json` and the exit codes. The full contracts live in `docs/tool-contracts.md`.
 
 ## Tools
 
@@ -101,11 +101,11 @@ Every Provider works without keys. These environment variables raise limits or e
 
 Keys are read from the environment on every call; there is no config file.
 
-### Web search fallback
+### Web search Fallback
 
 `search_web` asks one Engine at a time and moves to the next on failure or an empty answer. The default `auto` order puts keyed Engines first (Exa, Tavily, Parallel, TinyFish), then keyless ones last (SearXNG when `SEARXNG_URL` is set, Exa MCP), so search keeps working when every key is out of quota. DuckDuckGo runs only when you list it in `WEB_SEARCH_ENGINES` or name it explicitly (`engine: "duckduckgo"` / `--engine duckduckgo`).
 
-A failure is remembered in memory for that Engine, so the next call does not repeat a request that cannot succeed; each CLI call is a new process and starts every Engine fresh. Error kinds, durations, and the full Payload/Rendering contract: `docs/tool-contracts.md` (`search_web`, `fetch_page`) and `docs/adr/0004-engine-fallback-state-machine.md`. The Payload names the Engine that answered and lists every Fallback with its `kind` and `message`; the rendering carries one line such as "Answered by exa after tavily (quota)". Naming an `engine` asks only that Engine, with no fallback, and surfaces its real error.
+A failure is remembered in memory for that Engine, so the next call does not repeat a request that cannot succeed; each CLI call is a new process and starts every Engine fresh. Error kinds, durations, named-Engine requests, and the full Payload/Rendering contract: `docs/tool-contracts.md` (`search_web`, `fetch_page`) and `docs/adr/0004-engine-fallback-state-machine.md`.
 
 One caution: Exa MCP's terms are ambiguous for keyless use — Exa's terms restrict bots while its docs invite keyless MCP use. If you would rather not use it, drop it from the order:
 
@@ -131,7 +131,7 @@ Limits, in plain terms:
 
 ## Develop
 
-`npm run check` is the full offline gate: lint, format, two typechecks, tests. Every `fetch` in the tests is stubbed, so the suite uses no provider quota.
+`npm run check` is the full offline gate (see `scripts` in `package.json`). Search tests stub `fetch`; `fetch` tests run against a loopback server — the suite spends no provider quota and opens no browser.
 
 `npm run smoke` is the live check, one call to each of the six `academic_search` Providers. Run it by hand only: arXiv's throttle and OpenAlex's daily budget make repeated automated runs a violation.
 
