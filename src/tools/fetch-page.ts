@@ -1,5 +1,6 @@
 import { Type } from "typebox";
 import { fail } from "../errors.js";
+import { extractHtmlToMarkdown } from "../fetch/html-markdown.js";
 import { HttpStatusError, safeFetch, type BlockedAddressCheck } from "../fetch/http-client.js";
 import { FetchPagePayload, type FetchPagePayload as FetchPagePayloadType } from "../types.js";
 
@@ -38,18 +39,18 @@ function decodeBody(body: Buffer, header: string | undefined): string {
 
 /**
  * Route a fetched body by content type (spec #60 pipeline step 7). Text-like
- * types pass through as text; HTML extraction (#65) and PDF reading (#66) plug
- * in here. Anything else is an error naming the content type.
+ * types pass through as text; HTML/XHTML go through the extraction stack;
+ * PDF reading (#66) plugs in here. Anything else is an error naming the
+ * content type.
  */
-function textFromBody(
+async function textFromBody(
   mediaType: string,
   header: string | undefined,
   body: Buffer,
-): { text: string; title: string } {
+  finalUrl: string,
+): Promise<{ text: string; title: string }> {
   if (mediaType === "text/html" || mediaType === "application/xhtml+xml") {
-    throw new Error(
-      `Unsupported content type: ${mediaType} (HTML extraction is not available yet)`,
-    );
+    return extractHtmlToMarkdown(decodeBody(body, header), finalUrl);
   }
   if (mediaType === "application/pdf") {
     throw new Error(`Unsupported content type: ${mediaType} (PDF reading is not available yet)`);
@@ -112,7 +113,12 @@ export function createFetchPageTool(deps: FetchPageDeps = {}) {
         const rawContentType = fetched.headers["content-type"];
         const header = Array.isArray(rawContentType) ? rawContentType[0] : rawContentType;
         const mediaType = mediaTypeOf(header);
-        const { text, title } = textFromBody(mediaType, header, fetched.body);
+        const { text, title } = await textFromBody(
+          mediaType,
+          header,
+          fetched.body,
+          fetched.finalUrl,
+        );
 
         const maxChars = effectiveMaxChars(params.maxChars);
         const payload: FetchPagePayloadType = {
@@ -133,6 +139,11 @@ export function createFetchPageTool(deps: FetchPageDeps = {}) {
         lines.push(`URL: ${payload.finalUrl}`);
         if (payload.truncated) {
           lines.push(`Truncated: ${payload.content.length} of ${payload.totalChars} characters`);
+        }
+        if (payload.thin && (mediaType === "text/html" || mediaType === "application/xhtml+xml")) {
+          lines.push(
+            "Rendering: little text was extracted; this page may need JavaScript to render properly.",
+          );
         }
         lines.push("", payload.content);
 
