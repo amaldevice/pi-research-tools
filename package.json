@@ -1,6 +1,6 @@
 {
   "name": "pi-research-tools",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "license": "MIT",
   "author": "amaldevice",
   "repository": {
@@ -20,7 +20,8 @@
     "openalex",
     "crossref",
     "semantic-scholar",
-    "cli"
+    "cli",
+    "mcp"
   ],
   "description": "Academic research tools for pi: paper search across arXiv, Semantic Scholar, OpenAlex, GARUDA, and IEEE, plus GARUDA detail and arXiv PDF download",
   "type": "module",
@@ -79,6 +80,8 @@
   "devDependencies": {
     "@earendil-works/pi-ai": "0.85.1",
     "@earendil-works/pi-coding-agent": "0.85.1",
+    "@modelcontextprotocol/client": "2.5.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@types/node": "26.6.11",
     "esbuild": "0.28.2",
     "oxfmt": "0.82.0",

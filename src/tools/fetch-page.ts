@@ -2,22 +2,17 @@ import { Type } from "typebox";
 import { fail } from "../errors.js";
 import { UNTRUSTED_WEB_BANNER } from "../render.js";
 import { fetchViaBrowser, isBrowserAvailable, type HostResolver } from "../fetch/browser.js";
-import { extractHtmlToMarkdown } from "../fetch/html-markdown.js";
-import {
-  HttpStatusError,
-  MAX_BODY_BYTES,
-  safeFetch,
-  type BlockedAddressCheck,
-} from "../fetch/http-client.js";
+import { HttpStatusError, type BlockedAddressCheck } from "../fetch/http-client.js";
+import { mediaTypeOf, readFullTextPage, THIN_PAGE_CHARS } from "../fetch/page-read.js";
+import { sharedPageCache, type PageCache } from "../fetch/page-cache.js";
 import { FetchPagePayload, type FetchPagePayload as FetchPagePayloadType } from "../types.js";
 
 /** Single banner constant, defined in render.ts and reused here (T4). */
 export const UNTRUSTED_BANNER = UNTRUSTED_WEB_BANNER;
 export const DEFAULT_MAX_CHARS = 20_000;
 export const MAX_MAX_CHARS = 100_000;
-/** PDF-specific caps (spec #60 pipeline step 5): 20 MB body, at most 100 pages. */
-export const MAX_PDF_BYTES = 20 * 1024 * 1024;
-export const MAX_PDF_PAGES = 100;
+/** PDF-specific caps live with the internal read in `fetch/page-read.ts`; re-exported here. */
+export { MAX_PDF_BYTES, MAX_PDF_PAGES } from "../fetch/page-read.js";
 
 export interface FetchPageDeps {
   /** Injectable blocked-address check (tests replace it to allow loopback servers). */
@@ -36,68 +31,18 @@ export interface FetchPageDeps {
    * strategy (never launches Chrome).
    */
   browserAvailable?: () => Promise<boolean>;
+  /**
+   * Shared page cache: the HTTP strategy reads through it before any network
+   * fetch (a hit applies this tool's own `maxChars` cut to the cached full
+   * text); the browser strategy bypasses it. `fetch_page` never populates
+   * the cache — only `deep_research` does. Defaults to the shared singleton.
+   */
+  pageCache?: PageCache;
 }
 
 function effectiveMaxChars(value: number | undefined): number {
   if (value === undefined || !Number.isFinite(value) || value <= 0) return DEFAULT_MAX_CHARS;
   return Math.min(Math.floor(value), MAX_MAX_CHARS);
-}
-
-/**
- * Media type from a Content-Type header value, lowercased and without
- * parameters. A missing/empty header stays "" (S7): pipeline step 7 routes
- * only known text types, and anything else — including "(missing)" — is an
- * error naming the content type, never a silent text/plain default.
- */
-function mediaTypeOf(header: string | undefined): string {
-  return (header ?? "").split(";")[0].trim().toLowerCase();
-}
-
-function decodeBody(body: Buffer, header: string | undefined): string {
-  const charset = /charset=([^;\s]+)/i.exec(header ?? "")?.[1];
-  try {
-    return new TextDecoder(charset, { fatal: false }).decode(body);
-  } catch {
-    return new TextDecoder().decode(body);
-  }
-}
-
-/**
- * Route a fetched body by content type (spec #60 pipeline step 7). Text-like
- * types pass through as text; HTML/XHTML go through the extraction stack.
- * PDFs are read as plain text via unpdf, imported lazily so the reader loads
- * only when a PDF arrives. Anything else is an error naming the content type.
- */
-async function textFromBody(
-  mediaType: string,
-  header: string | undefined,
-  body: Buffer,
-  finalUrl: string,
-): Promise<{ text: string; title: string }> {
-  if (mediaType === "text/html" || mediaType === "application/xhtml+xml") {
-    return extractHtmlToMarkdown(decodeBody(body, header), finalUrl);
-  }
-  if (mediaType === "application/pdf") {
-    const { getDocumentProxy, extractText } = await import("unpdf");
-    const pdf = await getDocumentProxy(new Uint8Array(body));
-    if (pdf.numPages > MAX_PDF_PAGES) {
-      throw new Error(`PDF exceeds the ${MAX_PDF_PAGES}-page cap (${pdf.numPages} pages)`);
-    }
-    const { text } = await extractText(pdf, { mergePages: true });
-    return { text, title: "" };
-  }
-  const isText =
-    mediaType.startsWith("text/") ||
-    mediaType === "application/json" ||
-    mediaType === "application/xml" ||
-    mediaType.endsWith("+json") ||
-    mediaType.endsWith("+xml");
-  if (!isText) {
-    throw new Error(`Unsupported content type: ${mediaType === "" ? "(missing)" : mediaType}`);
-  }
-  const text = decodeBody(body, header);
-  const title = mediaType === "text/markdown" ? (/^#\s+(.+)$/m.exec(text)?.[1]?.trim() ?? "") : "";
-  return { text, title };
 }
 
 function headerValue(headers: HttpStatusError["headers"], name: string): string {
@@ -197,42 +142,32 @@ export function createFetchPageTool(deps: FetchPageDeps = {}) {
             contentType: mediaTypeOf(rendered.contentType),
             truncated: rendered.text.length > maxChars,
             totalChars: rendered.text.length,
-            thin: rendered.text.length < 200,
+            thin: rendered.text.length < THIN_PAGE_CHARS,
             strategy: "browser",
             provenance: "untrusted_web_data",
           };
           return renderPayload(payload);
         }
-        const fetched = await safeFetch(params.url, {
-          isBlockedAddress: deps.isBlockedAddress,
-          timeoutMs: deps.timeoutMs,
-          // Cap by route: the content type is known from the response headers
-          // before the body streams in (spec pipeline step 5).
-          maxBytes:
-            deps.maxBytes ??
-            ((contentType) =>
-              mediaTypeOf(contentType) === "application/pdf" ? MAX_PDF_BYTES : MAX_BODY_BYTES),
-          signal,
-        });
-        const rawContentType = fetched.headers["content-type"];
-        const header = Array.isArray(rawContentType) ? rawContentType[0] : rawContentType;
-        const mediaType = mediaTypeOf(header);
-        const { text, title } = await textFromBody(
-          mediaType,
-          header,
-          fetched.body,
-          fetched.finalUrl,
-        );
+        const cache = deps.pageCache ?? sharedPageCache;
+        const page =
+          cache.get(params.url) ??
+          (await readFullTextPage(params.url, {
+            isBlockedAddress: deps.isBlockedAddress,
+            timeoutMs: deps.timeoutMs,
+            maxBytes: deps.maxBytes,
+            signal,
+          }));
+        const { text, title } = page;
 
         const payload: FetchPagePayloadType = {
           url: params.url,
-          finalUrl: fetched.finalUrl,
+          finalUrl: page.finalUrl,
           title,
           content: text.slice(0, maxChars),
-          contentType: mediaType,
+          contentType: page.contentType,
           truncated: text.length > maxChars,
           totalChars: text.length,
-          thin: text.length < 200,
+          thin: text.length < THIN_PAGE_CHARS,
           strategy: "http",
           provenance: "untrusted_web_data",
         };

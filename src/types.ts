@@ -149,6 +149,108 @@ export const WebSearchFilters = Type.Object({
 });
 export type WebSearchFilters = Static<typeof WebSearchFilters>;
 
+/** One search a deep_research call runs (glossary: Sub-query); origin is caller or expanded. */
+export const DeepSubQuery = Type.Object({
+  text: Type.String(),
+  origin: Type.Union([Type.Literal("caller"), Type.Literal("expanded")]),
+});
+export type DeepSubQuery = Static<typeof DeepSubQuery>;
+
+/** An excerpt kept as evidence (glossary: Passage). Array order is the rank; no scores. */
+export const DeepPassage = Type.Object({
+  text: Type.String(),
+  source: Type.Number({ description: "Number of the source in sources[]." }),
+  heading: Type.Optional(Type.String({ description: "Heading trail nearest the Passage." })),
+  date: Type.Optional(Type.String({ description: "YYYY-MM-DD when the source is dated." })),
+});
+export type DeepPassage = Static<typeof DeepPassage>;
+
+/** One source listed in a Digest: a web page, or an academic Paper read through its abstract (#115). */
+export const DeepSource = Type.Object({
+  number: Type.Number(),
+  url: Type.String(),
+  title: Type.String(),
+  kind: Type.Union([Type.Literal("web"), Type.Literal("academic")]),
+  engine: Type.Optional(
+    Type.String({ description: "Web sources only; academic sources carry providers instead." }),
+  ),
+  status: Type.Union([
+    Type.Literal("read"),
+    Type.Literal("snippet"),
+    Type.Literal("failed"),
+    Type.Literal("abstract"),
+  ]),
+  snippet: Type.Optional(Type.String()),
+  reason: Type.Optional(Type.String()),
+  authors: Type.Optional(
+    Type.Array(Type.String(), { description: "Academic sources only: first three authors." }),
+  ),
+  venue: Type.Optional(Type.String({ description: "Academic sources only." })),
+  year: Type.Optional(Type.Number({ description: "Academic sources only." })),
+  doi: Type.Optional(Type.String({ description: "Academic sources only: bare DOI." })),
+  arxivId: Type.Optional(Type.String({ description: "Academic sources only: bare arXiv id." })),
+  providers: Type.Optional(
+    Type.Array(Type.String(), { description: "Academic sources only: contributing Providers." }),
+  ),
+});
+export type DeepSource = Static<typeof DeepSource>;
+
+/** One skipped page example in the Digest's skipped summary. */
+export const DeepSkippedExample = Type.Object({
+  url: Type.String(),
+  title: Type.String(),
+  reason: Type.String(),
+});
+export type DeepSkippedExample = Static<typeof DeepSkippedExample>;
+
+/** One deduplicated error in a Digest (ADR 0004 kinds), with a hint per Engine. */
+export const DeepError = Type.Object({
+  engine: Type.Optional(Type.String()),
+  kind: Type.String(),
+  message: Type.String(),
+  hint: Type.Optional(Type.String()),
+});
+export type DeepError = Static<typeof DeepError>;
+
+/** Counters describing how a Digest was produced. */
+export const DeepStats = Type.Object({
+  subQueries: Type.Number(),
+  pagesAttempted: Type.Number(),
+  pagesRead: Type.Number(),
+  passages: Type.Number(),
+  durationMs: Type.Number(),
+});
+export type DeepStats = Static<typeof DeepStats>;
+
+/**
+ * Payload returned by deep_research (the Digest, ADR 0007); also its declared
+ * outputSchema. `sources` is the numbered source list each Passage points to;
+ * `sourceKinds` names the requested kinds (selection travels here because
+ * `sources` names the source list, per the #110 conflict note).
+ */
+export const DeepResearchPayload = Type.Object({
+  query: Type.String(),
+  subQueries: Type.Array(DeepSubQuery),
+  depth: Type.Union([Type.Literal("quick"), Type.Literal("standard"), Type.Literal("deep")]),
+  sourceKinds: Type.Array(Type.Union([Type.Literal("web"), Type.Literal("academic")])),
+  passages: Type.Array(DeepPassage),
+  sources: Type.Array(DeepSource),
+  skipped: Type.Object({
+    count: Type.Number(),
+    examples: Type.Array(DeepSkippedExample),
+  }),
+  partial: Type.Boolean(),
+  partialReason: Type.Optional(Type.String()),
+  errors: Type.Array(DeepError),
+  errorCount: Type.Number({ description: "Total deduplicated errors; errors[] is capped at 5." }),
+  stats: DeepStats,
+  truncated: Type.Boolean(),
+  droppedPassages: Type.Number(),
+  filters: WebSearchFilters,
+  provenance: Type.Literal("untrusted_web_data"),
+});
+export type DeepResearchPayload = Static<typeof DeepResearchPayload>;
+
 /** Payload returned by search_web; also its declared outputSchema. */
 export const WebSearchPayload = Type.Object({
   query: Type.String(),

@@ -26,6 +26,7 @@ function toolsWith(overrides: Partial<ToolMap> = {}): ToolMap {
     download: fakeTool() as ToolMap["download"],
     fetch: fakeTool() as ToolMap["fetch"],
     web: fakeTool() as ToolMap["web"],
+    deep: fakeTool() as ToolMap["deep"],
     ...overrides,
   };
 }
@@ -55,6 +56,7 @@ describe("usage and help", () => {
       "download",
       "fetch",
       "web",
+      "deep",
     ]) {
       expect(out.stdout).toContain(name);
     }
@@ -206,6 +208,88 @@ describe("subcommand parsing", () => {
       expect(out.exitCode).toBe(2);
     },
   );
+
+  it("deep parses --max-chars and the search filters", async () => {
+    const deep = fakeTool();
+    const out = await runCli(
+      [
+        "deep",
+        "widget cache",
+        "--max-chars",
+        "12000",
+        "--domain",
+        "example.com",
+        "--exclude-domain",
+        "bad.example.com",
+        "--recency",
+        "month",
+      ],
+      toolsWith({ deep }),
+    );
+
+    expect(out.exitCode).toBe(0);
+    expect(captured(deep)).toEqual({
+      query: "widget cache",
+      maxChars: 12000,
+      domains: ["example.com"],
+      excludeDomains: ["bad.example.com"],
+      recency: "month",
+    });
+    expect(out.stdout).toBe("rendered text\n");
+  });
+
+  it("deep parses repeatable --queries and --depth", async () => {
+    const deep = fakeTool();
+    const out = await runCli(
+      ["deep", "widget cache", "--depth", "deep", "--queries", "alpha", "--queries", "bravo"],
+      toolsWith({ deep }),
+    );
+
+    expect(out.exitCode).toBe(0);
+    expect(captured(deep)).toEqual({
+      query: "widget cache",
+      depth: "deep",
+      queries: ["alpha", "bravo"],
+    });
+  });
+
+  it.each([
+    ["web,academic", ["web", "academic"]],
+    ["academic,web", ["web", "academic"]],
+    ["both", ["web", "academic"]],
+    ["academic", ["academic"]],
+    ["web", ["web"]],
+  ])("deep parses --sources %s", async (value, expected) => {
+    const deep = fakeTool();
+    const out = await runCli(["deep", "q", "--sources", value], toolsWith({ deep }));
+
+    expect(out.exitCode).toBe(0);
+    expect(captured(deep)).toEqual({ query: "q", sources: expected });
+  });
+
+  it("deep --json prints the Digest payload", async () => {
+    const deep = fakeTool({ structuredContent: { query: "q", passages: [] } });
+    const out = await runCli(["deep", "q", "--json"], toolsWith({ deep }));
+
+    expect(out.exitCode).toBe(0);
+    expect(out.stdout).toBe(JSON.stringify({ query: "q", passages: [] }, null, 2) + "\n");
+  });
+
+  it.each([
+    [["deep"]],
+    [["deep", "q", "--max-chars", "abc"]],
+    [["deep", "q", "--recency", "bogus"]],
+    [["deep", "q", "--sources", "bogus"]],
+    [["deep", "q", "--sources", "web,bogus"]],
+    // F8: empty tokens are rejected by the shared resolver, as in the tool.
+    [["deep", "q", "--sources", "web,,academic"]],
+    [["deep", "q", "--sources", ""]],
+  ])("deep usage error %j -> exit 2", async (argv) => {
+    const deep = fakeTool();
+    const out = await runCli(argv, toolsWith({ deep }));
+    expect(out.exitCode).toBe(2);
+    expect(deep.execute).not.toHaveBeenCalled();
+  });
 
   it("download passes the paperId", async () => {
     const download = fakeTool();

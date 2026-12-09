@@ -4,6 +4,7 @@
  * entrypoint that writes to stdout/stderr and sets the exit code.
  */
 import { WEB_ENGINE_NAMES } from "./engines/registry.js";
+import { resolveSources } from "./deep-sources.js";
 import { messageOf } from "./errors.js";
 
 export interface ToolResult {
@@ -27,6 +28,7 @@ export type ToolMap = {
   download: CliTool;
   fetch: CliTool;
   web: CliTool;
+  deep: CliTool;
 };
 
 export interface CliOutput {
@@ -59,11 +61,12 @@ const MODES = ["semantic", "keyword", "agentic", "both", "all"] as const;
 const TYPES = ["model", "dataset", "space", "all"] as const;
 const WEB_ENGINES = ["auto", ...WEB_ENGINE_NAMES] as const;
 const RECENCIES = ["day", "week", "month", "year"] as const;
+const DEPTHS = ["quick", "standard", "deep"] as const;
 
 type OptDef = {
   flag: string;
   key: string;
-  kind: "number" | "enum" | "string" | "repeatable-string" | "boolean";
+  kind: "number" | "enum" | "string" | "repeatable-string" | "boolean" | "sources";
   values?: readonly string[];
   required?: boolean;
 };
@@ -117,6 +120,18 @@ const SPECS = {
       { flag: "--recency", key: "recency", kind: "string", values: RECENCIES },
     ],
   },
+  deep: {
+    arg: { name: "query", key: "query" },
+    options: [
+      { flag: "--depth", key: "depth", kind: "string", values: DEPTHS },
+      { flag: "--queries", key: "queries", kind: "repeatable-string" },
+      { flag: "--sources", key: "sources", kind: "sources" },
+      { flag: "--max-chars", key: "maxChars", kind: "number" },
+      { flag: "--domain", key: "domains", kind: "repeatable-string" },
+      { flag: "--exclude-domain", key: "excludeDomains", kind: "repeatable-string" },
+      { flag: "--recency", key: "recency", kind: "string", values: RECENCIES },
+    ],
+  },
 } satisfies Record<string, CmdSpec>;
 
 type Command = keyof typeof SPECS;
@@ -133,6 +148,8 @@ Usage:
   pi-research download <paperId>
   pi-research fetch <url> [--max-chars N] [--browser]
   pi-research web <query> [--engine auto|${WEB_ENGINE_NAMES.join("|")}] [--num-results N] [--domain D]... [--exclude-domain D]... [--recency day|week|month|year]
+  pi-research deep <query> [--depth quick|standard|deep] [--queries Q]... [--sources web,academic] [--max-chars N] [--domain D]... [--exclude-domain D]... [--recency day|week|month|year]
+  pi-research mcp [--tools all|core,cite,snowball|<tool>[,...]]  Start the stdio MCP server
 
 Global flags:
   --json        Print the structured payload as pretty JSON instead of the rendering
@@ -171,6 +188,16 @@ function parseArgs(command: Command, spec: CmdSpec, tokens: string[]): Record<st
         throw new CliError(`Flag ${opt.flag} requires a positive integer, got '${raw}'`);
       }
       params[opt.key] = n;
+    } else if (opt.kind === "sources") {
+      // `--sources web,academic` (or `both`): shared token semantics with the
+      // tool via `resolveSources` (F8) — empty tokens are rejected, as in the tool.
+      const kinds = resolveSources(raw);
+      if (kinds === null) {
+        throw new CliError(
+          `Invalid value '${raw}' for ${opt.flag} (expected web | academic | web,academic | both)`,
+        );
+      }
+      params[opt.key] = kinds;
     } else if (opt.kind === "repeatable-string") {
       const list = (params[opt.key] as string[] | undefined) ?? [];
       list.push(raw);
@@ -216,6 +243,7 @@ async function defaultTools(): Promise<ToolMap> {
     { downloadPaperTool },
     { fetchPageTool },
     { searchWebTool },
+    { deepResearchTool },
   ] = await Promise.all([
     import("./tools/academic-search.js"),
     import("./tools/paper-detail.js"),
@@ -226,6 +254,7 @@ async function defaultTools(): Promise<ToolMap> {
     import("./tools/download-paper.js"),
     import("./tools/fetch-page.js"),
     import("./tools/search-web.js"),
+    import("./tools/deep-research.js"),
   ]);
   return {
     search: academicSearchTool,
@@ -237,6 +266,7 @@ async function defaultTools(): Promise<ToolMap> {
     download: downloadPaperTool,
     fetch: fetchPageTool,
     web: searchWebTool,
+    deep: deepResearchTool,
   };
 }
 
