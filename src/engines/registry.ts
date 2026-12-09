@@ -1,6 +1,7 @@
 import { exaEngine, type WebEngine } from "./exa.js";
 import { parallelEngine } from "./parallel.js";
 import { tavilyEngine } from "./tavily.js";
+import { tinyfishEngine } from "./tinyfish.js";
 
 export type { EngineFilterSupport, EngineSearchRequest, WebEngine } from "./exa.js";
 export { EngineFailure } from "./exa.js";
@@ -12,7 +13,12 @@ export { resetEngineState } from "./state.js";
  * adapter below; the declared default order and WEB_SEARCH_ENGINES parsing
  * are generic over registered names, so no ordering code changes then.
  */
-export const ENGINES: readonly WebEngine[] = [exaEngine, tavilyEngine, parallelEngine];
+export const ENGINES: readonly WebEngine[] = [
+  exaEngine,
+  tavilyEngine,
+  parallelEngine,
+  tinyfishEngine,
+];
 
 export const WEB_ENGINE_NAMES: string[] = ENGINES.map((engine) => engine.name);
 
@@ -20,7 +26,7 @@ export const WEB_ENGINE_NAMES: string[] = ENGINES.map((engine) => engine.name);
  * The full default `auto` order (#68, spec #60): keyed Engines first
  * (Exa, Tavily, Parallel, TinyFish), then keyless (SearXNG, Exa MCP).
  * DuckDuckGo is opt-in only and deliberately excluded. Adapters for
- * Parallel/TinyFish/SearXNG/Exa MCP land in #70-#73; until they register,
+ * Parallel/SearXNG/Exa MCP land in #70-#73; until they register,
  * `resolveAutoCandidates` simply does not try them.
  */
 export const DEFAULT_AUTO_ENGINE_NAMES: readonly string[] = [

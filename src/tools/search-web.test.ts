@@ -18,6 +18,7 @@ function stubExa(results: unknown[]) {
   // #64 adds Tavily second and #70 Parallel third in `auto`; these #62 tests stay Exa-only by leaving them keyless.
   vi.stubEnv("TAVILY_API_KEY", "");
   vi.stubEnv("PARALLEL_API_KEY", "");
+  vi.stubEnv("TINYFISH_API_KEY", "");
   return fetchMock;
 }
 

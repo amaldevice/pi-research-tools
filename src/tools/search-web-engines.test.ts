@@ -27,6 +27,7 @@ function stubEngines() {
   vi.stubEnv("EXA_API_KEY", "exa-key");
   vi.stubEnv("TAVILY_API_KEY", "tavily-key");
   vi.stubEnv("PARALLEL_API_KEY", "");
+  vi.stubEnv("TINYFISH_API_KEY", "");
   vi.stubEnv("WEB_SEARCH_ENGINES", "");
   return { fetchMock, calls };
 }
@@ -133,9 +134,9 @@ describe("WEB_SEARCH_ENGINES engine order (#68)", () => {
 
   it("silently skips known-but-unregistered Engines in auto (no tried/fallback distortion)", async () => {
     const { calls } = stubEngines();
-    // tinyfish/searxng/exa-mcp adapters land in #71-#73; duckduckgo in #74.
-    // (parallel landed in #70 and is registered, so it is no longer skipped.)
-    vi.stubEnv("WEB_SEARCH_ENGINES", "tinyfish,searxng,exa-mcp,duckduckgo,exa");
+    // searxng/exa-mcp adapters land in #72-#73; duckduckgo in #74.
+    // (parallel landed in #70 and tinyfish in #71, so neither is skipped now.)
+    vi.stubEnv("WEB_SEARCH_ENGINES", "searxng,exa-mcp,duckduckgo,exa");
     const result = await searchWebTool.execute("c", { query: "q" });
     expect(result.isError).toBe(false);
     expect(result.structuredContent).toMatchObject({
