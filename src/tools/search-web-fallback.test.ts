@@ -12,11 +12,20 @@ function json(body: unknown, status = 200, headers: Record<string, string> = {})
   });
 }
 
-function exaOk(results: unknown[] = [{ title: "Ex", url: "https://ex.example/a", text: "exa snippet" }]) {
+function exaOk(
+  results: unknown[] = [{ title: "Ex", url: "https://ex.example/a", text: "exa snippet" }],
+) {
   return json({ results });
 }
 function tavilyOk(
-  results: unknown[] = [{ title: "Tv", url: "https://tv.example/a", content: "tavily snippet", published_date: "2026-02-03 04:05:06" }],
+  results: unknown[] = [
+    {
+      title: "Tv",
+      url: "https://tv.example/a",
+      content: "tavily snippet",
+      published_date: "2026-02-03 04:05:06",
+    },
+  ],
 ) {
   return json({ results });
 }
@@ -104,7 +113,10 @@ describe("fallback chain (#64)", () => {
 
     const tavilyInit = calls[1].init as RequestInit;
     expect((tavilyInit.headers as Record<string, string>).Authorization).toBe("Bearer tavily-key");
-    expect(JSON.parse(tavilyInit.body as string)).toMatchObject({ query: "widgets", max_results: 10 });
+    expect(JSON.parse(tavilyInit.body as string)).toMatchObject({
+      query: "widgets",
+      max_results: 10,
+    });
   });
 
   it.each([
@@ -364,15 +376,13 @@ describe("fallback chain (#64)", () => {
     const result = await searchWebTool.execute("c", { query: "q" });
     expect(result.isError).toBe(true);
     expect(result.structuredContent?.engine).toBeNull();
-    // Exa quota + Tavily auth, then keyless Parallel (#70), TinyFish (#71),
-    // and SearXNG (#72) as no-key auth fallbacks.
-    expect(result.structuredContent?.fallbacks).toHaveLength(5);
-    expect(result.structuredContent?.fallbacks[2]).toMatchObject({ engine: "parallel", kind: "auth" });
-    expect(result.structuredContent?.fallbacks[2].message).toContain("PARALLEL_API_KEY");
-    expect(result.structuredContent?.fallbacks[3]).toMatchObject({ engine: "tinyfish", kind: "auth" });
-    expect(result.structuredContent?.fallbacks[3].message).toContain("TINYFISH_API_KEY");
-    expect(result.structuredContent?.fallbacks[4]).toMatchObject({ engine: "searxng", kind: "auth" });
-    expect(result.structuredContent?.fallbacks[4].message).toContain("SEARXNG_URL");
+    // S4: only attempted failures appear in fallbacks. Parallel/TinyFish/SearXNG
+    // were skipped (no_key), never attempted, so they are absent (#60 Payload:
+    // "one per Engine that failed before the answer").
+    expect(result.structuredContent?.fallbacks).toEqual([
+      { engine: "exa", kind: "quota", message: "no credits" },
+      { engine: "tavily", kind: "auth", message: "bad tavily key" },
+    ]);
 
     const text = result.content[0].text;
     const lines = text.split("\n");
@@ -419,7 +429,10 @@ describe("fallback chain (#64)", () => {
     const result = await pending;
     expect(result.isError).toBe(false);
     expect(result.structuredContent?.engine).toBe("tavily");
-    expect(result.structuredContent?.fallbacks[0]).toMatchObject({ engine: "exa", kind: "network" });
+    expect(result.structuredContent?.fallbacks[0]).toMatchObject({
+      engine: "exa",
+      kind: "network",
+    });
     expect(result.structuredContent?.fallbacks[0].message).toMatch(/timed out/i);
   });
 
@@ -431,8 +444,7 @@ describe("fallback chain (#64)", () => {
           ok: true,
           status: 200,
           headers: new Headers(),
-          json: () =>
-            new Promise(() => {}), // body never arrives
+          json: () => new Promise(() => {}), // body never arrives
         }) as unknown as Response,
       tavily: () => tavilyOk(),
     });
@@ -440,7 +452,80 @@ describe("fallback chain (#64)", () => {
     await vi.advanceTimersByTimeAsync(8_000);
     const result = await pending;
     expect(result.structuredContent?.engine).toBe("tavily");
-    expect(result.structuredContent?.fallbacks[0]).toMatchObject({ engine: "exa", kind: "network" });
+    expect(result.structuredContent?.fallbacks[0]).toMatchObject({
+      engine: "exa",
+      kind: "network",
+    });
+  });
+
+  it("S4: engines skipped for no_key never appear in fallbacks or the Answered-by line", async () => {
+    // Exa skipped (no key), Tavily attempted and fails (quota), then ... only
+    // Tavily was attempted-failed before the answer, so only it is listed.
+    stubEngines({
+      exa: () => exaOk(),
+      tavily: () => json({ detail: { error: "tavily quota" } }, 432),
+    });
+    vi.stubEnv("EXA_API_KEY", "");
+    vi.stubEnv("WEB_SEARCH_ENGINES", "exa,tavily");
+    const result = await searchWebTool.execute("c", { query: "q" });
+    expect(result.isError).toBe(true); // Tavily failed, nobody left to answer
+    expect(result.structuredContent?.tried).toEqual(["tavily"]);
+    expect(result.structuredContent?.fallbacks).toEqual([
+      { engine: "tavily", kind: "quota", message: "tavily quota" },
+    ]);
+    expect(result.content[0].text).not.toContain("exa");
+  });
+
+  it("S4: a keyless-only success (Exa MCP) has empty fallbacks and no Answered-by line", async () => {
+    const mcpText =
+      "Title: MCP docs\nURL: https://docs.example.com/mcp\nPublished: 2026-12-05\nHighlights:\nhi there";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        expect(String(url)).toContain("mcp.exa.ai");
+        return new Response(
+          `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: mcpText }], isError: false } })}\n\n`,
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      }),
+    );
+    vi.stubEnv("EXA_API_KEY", "");
+    vi.stubEnv("TAVILY_API_KEY", "");
+    vi.stubEnv("PARALLEL_API_KEY", "");
+    vi.stubEnv("TINYFISH_API_KEY", "");
+    vi.stubEnv("SEARXNG_URL", "");
+    vi.stubEnv("WEB_SEARCH_ENGINES", "");
+    const result = await searchWebTool.execute("c", { query: "q" });
+    expect(result.isError).toBe(false);
+    expect(result.structuredContent).toMatchObject({
+      engine: "exa-mcp",
+      tried: ["exa-mcp"],
+      fallbacks: [],
+    });
+    expect(result.content[0].text).not.toContain("Answered by");
+  });
+
+  it("S6: one attempted failure + one empty answer (none with results) is a success by the empty Engine", async () => {
+    // Pinned semantics (#60): Payload `engine` is "who answered, or null when
+    // every Engine failed" and "An all-empty answer is a success". An Engine
+    // that answered empty did not fail, so a mixed fail+empty chain succeeds
+    // with engine = the empty answerer, results [], and the attempted failure
+    // still in fallbacks (internally consistent fields).
+    stubEngines({
+      exa: () => json({ error: "no credits" }, 402),
+      tavily: () => tavilyOk([]),
+    });
+    vi.stubEnv("WEB_SEARCH_ENGINES", "exa,tavily");
+    const result = await searchWebTool.execute("c", { query: "q" });
+    expect(result.isError).toBe(false);
+    expect(result.structuredContent).toMatchObject({
+      engine: "tavily",
+      results: [],
+      tried: ["exa", "tavily"],
+      fallbacks: [{ engine: "exa", kind: "quota", message: "no credits" }],
+    });
+    expect(result.content[0].text).toContain("Answered by tavily after exa (quota)");
+    expect(result.content[0].text).toContain("No results found.");
   });
 
   it("user cancel stops the whole chain", async () => {

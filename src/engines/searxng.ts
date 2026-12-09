@@ -1,13 +1,11 @@
-import { clean } from "../text.js";
 import type { EngineErrorKind, RecencyFilter, WebResult } from "../types.js";
 import {
   EngineFailure,
   parseRetryAfterMs,
   type EngineSearchRequest,
   type WebEngine,
-} from "./exa.js";
-
-const SNIPPET_MAX_CHARS = 600;
+} from "./types.js";
+import { canonicalUrlKey, publishedDateFrom, truncateSnippet } from "./shared.js";
 
 /** SearXNG's widened native window (#72): it has day/month/year but no week. */
 export function searxngTimeRange(recency: RecencyFilter): string {
@@ -70,13 +68,13 @@ function snippetOf(result: Record<string, unknown>): string {
     (typeof result.content === "string" && result.content) ||
     (typeof result.snippet === "string" && result.snippet) ||
     "";
-  return clean(text).slice(0, SNIPPET_MAX_CHARS);
+  return truncateSnippet(text);
 }
 
 function publishedDateOf(result: Record<string, unknown>): string | undefined {
   for (const field of ["publishedDate", "published_date", "published"]) {
-    const raw = result[field];
-    if (typeof raw === "string" && /^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+    const date = publishedDateFrom(result[field]);
+    if (date) return date;
   }
   return undefined;
 }
@@ -167,8 +165,8 @@ async function searxngSearch(request: EngineSearchRequest): Promise<WebResult[]>
     if (!entry || typeof entry !== "object") continue;
     const result = entry as Record<string, unknown>;
     const urlValue = typeof result.url === "string" ? result.url.trim() : "";
-    if (!urlValue || seen.has(urlValue)) continue;
-    seen.add(urlValue);
+    if (!urlValue || seen.has(canonicalUrlKey(urlValue))) continue;
+    seen.add(canonicalUrlKey(urlValue));
     const publishedDate = publishedDateOf(result);
     mapped.push({
       title: typeof result.title === "string" && result.title ? result.title : urlValue,

@@ -5,9 +5,9 @@ import {
   parseRetryAfterMs,
   type EngineSearchRequest,
   type WebEngine,
-} from "./exa.js";
+} from "./types.js";
+import { canonicalUrlKey, truncateSnippet } from "./shared.js";
 
-const SNIPPET_MAX_CHARS = 600;
 const ENDPOINT = "https://html.duckduckgo.com/html/";
 // The browser User-Agent from the research probe (keyless-engine-contracts.md 3.1):
 // the no-JS endpoint is bot-checked, and default/empty agents are likelier refused.
@@ -84,25 +84,6 @@ function resultUrl(href: string): string | undefined {
   }
 }
 
-/** Dedup key: scheme/host lowercased, fragment and trailing slash dropped, default ports dropped. */
-function canonicalKey(url: string): string {
-  try {
-    const parsed = new URL(url);
-    const port =
-      parsed.port &&
-      !(
-        (parsed.protocol === "https:" && parsed.port === "443") ||
-        (parsed.protocol === "http:" && parsed.port === "80")
-      )
-        ? `:${parsed.port}`
-        : "";
-    const path = parsed.pathname.length > 1 ? parsed.pathname.replace(/\/$/, "") : parsed.pathname;
-    return `${parsed.protocol}//${parsed.hostname.toLowerCase()}${port}${path}${parsed.search}`;
-  } catch {
-    return url;
-  }
-}
-
 function parseResults(html: string, numResults: number): WebResult[] {
   const anchors = anchorsOf(html);
   const seen = new Set<string>();
@@ -115,7 +96,7 @@ function parseResults(html: string, numResults: number): WebResult[] {
     for (let j = i + 1; j < anchors.length; j++) {
       if (anchors[j].classes.includes("result__a")) break;
       if (anchors[j].classes.includes("result__snippet")) {
-        snippet = textOf(anchors[j].inner).slice(0, SNIPPET_MAX_CHARS);
+        snippet = truncateSnippet(textOf(anchors[j].inner));
         break;
       }
     }
@@ -128,7 +109,7 @@ function parseResults(html: string, numResults: number): WebResult[] {
       continue;
     }
     if (protocol !== "http:" && protocol !== "https:") continue;
-    const key = canonicalKey(url);
+    const key = canonicalUrlKey(url);
     if (seen.has(key)) continue;
     seen.add(key);
     const title = textOf(anchor.inner);

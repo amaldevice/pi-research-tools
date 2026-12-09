@@ -353,12 +353,12 @@ describe("search_web with Exa MCP (#73)", () => {
     expect(result.structuredContent).toMatchObject({
       engine: "exa-mcp",
       tried: ["exa", "tavily", "parallel", "tinyfish", "exa-mcp"],
+      // S4: searxng was skipped (no_key in this stub), never attempted, so absent.
       fallbacks: [
         { engine: "exa", kind: "quota", message: "no credits" },
         { engine: "tavily", kind: "quota", message: "tavily quota" },
         { engine: "parallel", kind: "quota", message: "Insufficient credit" },
         { engine: "tinyfish", kind: "quota", message: "tinyfish quota" },
-        { engine: "searxng", kind: "auth" },
       ],
     });
     expect(result.content[0].text).toContain("Answered by exa-mcp after exa (quota)");

@@ -340,11 +340,11 @@ describe("search_web with SearXNG (#72)", () => {
     expect(result.structuredContent).toMatchObject({
       engine: "searxng",
       tried: ["exa", "tavily", "parallel", "searxng"],
+      // S4: tinyfish was skipped (no_key in this stub), never attempted, so absent.
       fallbacks: [
         { engine: "exa", kind: "quota", message: "no credits" },
         { engine: "tavily", kind: "quota", message: "tavily quota" },
         { engine: "parallel", kind: "quota", message: "no credit" },
-        { engine: "tinyfish", kind: "auth" },
       ],
     });
     expect(result.content[0].text).toContain("Answered by searxng after exa (quota)");

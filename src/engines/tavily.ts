@@ -1,13 +1,11 @@
-import { clean } from "../text.js";
 import type { EngineErrorKind, WebResult } from "../types.js";
 import {
   EngineFailure,
   parseRetryAfterMs,
   type EngineSearchRequest,
   type WebEngine,
-} from "./exa.js";
-
-const SNIPPET_MAX_CHARS = 600;
+} from "./types.js";
+import { canonicalUrlKey, publishedDateFrom, truncateSnippet } from "./shared.js";
 
 /** Tavily's kind per status (docs/research/keyed-engine-contracts.md, T1/T3): branch on status first. */
 function kindForStatus(status: number): EngineErrorKind {
@@ -35,13 +33,11 @@ function errorMessage(body: unknown, status: number): string {
 
 function snippetOf(result: Record<string, unknown>): string {
   const text = typeof result.content === "string" ? result.content : "";
-  return clean(text).slice(0, SNIPPET_MAX_CHARS);
+  return truncateSnippet(text);
 }
 
 function publishedDateOf(result: Record<string, unknown>): string | undefined {
-  const raw = result.published_date;
-  if (typeof raw !== "string") return undefined;
-  return /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : undefined;
+  return publishedDateFrom(result.published_date);
 }
 
 async function tavilySearch(request: EngineSearchRequest): Promise<WebResult[]> {
@@ -100,8 +96,8 @@ async function tavilySearch(request: EngineSearchRequest): Promise<WebResult[]> 
     if (!entry || typeof entry !== "object") continue;
     const result = entry as Record<string, unknown>;
     const url = typeof result.url === "string" ? result.url.trim() : "";
-    if (!url || seen.has(url)) continue;
-    seen.add(url);
+    if (!url || seen.has(canonicalUrlKey(url))) continue;
+    seen.add(canonicalUrlKey(url));
     const publishedDate = publishedDateOf(result);
     mapped.push({
       title: typeof result.title === "string" && result.title ? result.title : url,
