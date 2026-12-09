@@ -20,6 +20,9 @@ import {
   type RecencyFilter,
 } from "../types.js";
 import { searchWeb, type WebSearchParams } from "../web-search.js";
+import { academicSearch, mergePapers, type ProviderPapers } from "../search.js";
+import type { AcademicSearchPayload, Paper } from "../types.js";
+import { recencyCutoff } from "../engines/filters.js";
 import { messageOf } from "../errors.js";
 import { expandQuestion, feedbackSubQueries, type SubQueryDraft } from "./deep-expansion.js";
 
@@ -39,6 +42,37 @@ const MAX_CALLER_QUERIES = 8;
 
 export type DeepDepth = "quick" | "standard" | "deep";
 
+/** Which source kinds a Digest draws from (`sources` param; travels as Payload `sourceKinds`). */
+export type DeepSourceKind = "web" | "academic";
+
+/**
+ * Normalize the `sources` param: an array of "web"/"academic", a comma string
+ * ("web,academic", as the CLI passes), or "both". Default is both. Returns
+ * null for an unknown or empty selection (a config error, mirroring `queries`).
+ */
+export function resolveSources(value: unknown): DeepSourceKind[] | null {
+  if (value === undefined || value === null) return ["web", "academic"];
+  if (typeof value !== "string" && !Array.isArray(value)) return null;
+  const tokens: string[] =
+    typeof value === "string"
+      ? value.split(",")
+      : value.map((v) => (typeof v === "string" ? v : ""));
+  const kinds = new Set<DeepSourceKind>();
+  for (const raw of tokens) {
+    const token = raw.trim().toLowerCase();
+    if (token === "both") {
+      kinds.add("web");
+      kinds.add("academic");
+    } else if (token === "web" || token === "academic") {
+      kinds.add(token);
+    } else {
+      return null;
+    }
+  }
+  if (kinds.size === 0) return null;
+  return ["web", "academic"].filter((k) => kinds.has(k as DeepSourceKind)) as DeepSourceKind[];
+}
+
 /**
  * The depth table (#107 Pipeline, #111): mechanical Sub-query cap, pages read,
  * wall clock, read concurrency, PDF cap. The wall clock is enforced by #113
@@ -54,12 +88,40 @@ export const DEEP_DEPTHS: Record<
     wallClockMs: number;
     readConcurrency: number;
     pdfCap: number;
+    /** Academic search calls at most, by depth (#115): 1 / 3 / 4. */
+    academicCallCap: number;
   }
 > = {
-  quick: { subQueryCap: 1, pageCap: 6, wallClockMs: 20_000, readConcurrency: 4, pdfCap: 1 },
-  standard: { subQueryCap: 3, pageCap: 15, wallClockMs: 60_000, readConcurrency: 6, pdfCap: 2 },
-  deep: { subQueryCap: 5, pageCap: 30, wallClockMs: 120_000, readConcurrency: 8, pdfCap: 3 },
+  quick: {
+    subQueryCap: 1,
+    pageCap: 6,
+    wallClockMs: 20_000,
+    readConcurrency: 4,
+    pdfCap: 1,
+    academicCallCap: 1,
+  },
+  standard: {
+    subQueryCap: 3,
+    pageCap: 15,
+    wallClockMs: 60_000,
+    readConcurrency: 6,
+    pdfCap: 2,
+    academicCallCap: 3,
+  },
+  deep: {
+    subQueryCap: 5,
+    pageCap: 30,
+    wallClockMs: 120_000,
+    readConcurrency: 8,
+    pdfCap: 3,
+    academicCallCap: 4,
+  },
 };
+
+/** Papers requested per academic call (#115). */
+const ACADEMIC_PAPERS_PER_CALL = 8;
+/** Per-kind Passage cap when both kinds contribute candidates (#115). */
+const MAX_PER_KIND_WHEN_BOTH = 6;
 
 /** Binary/non-text URL extensions skipped at page-choice time (PDFs are capped, not skipped). */
 const NON_TEXT_EXTENSIONS = new Set([
@@ -157,6 +219,17 @@ export interface DeepResearchDeps {
   isBlockedAddress?: BlockedAddressCheck;
   /** Search seam; defaults to the real search_web machinery (auto Engine, Fallback). */
   searchWeb?: (params: WebSearchParams) => ReturnType<typeof searchWeb>;
+  /**
+   * Academic search seam (#115, signature mirrors `academicSearch` in
+   * search.ts); defaults to the real fan-out (per-Provider budgets and the
+   * per-process arXiv throttle live inside the Providers).
+   */
+  searchAcademic?: (
+    query: string,
+    numResults?: number,
+    provider?: "auto",
+    opts?: { signal?: AbortSignal },
+  ) => Promise<AcademicSearchPayload>;
   /** Per-page read deadline in ms; defaults to 10s. */
   pageTimeoutMs?: number;
   /** Page-read seam; defaults to the full-text HTTP read. */
@@ -375,18 +448,68 @@ function jaccard(a: Set<string>, b: Set<string>): number {
 interface CandidateSource {
   url: string;
   title: string;
-  engine: string;
+  kind: DeepSourceKind;
+  engine?: string;
   status: DeepSource["status"];
   snippet?: string;
   reason?: string;
   date?: string;
   domain: string;
+  // Academic (#115): first three authors, venue, year, DOI, arXiv id, Providers.
+  authors?: string[];
+  venue?: string;
+  year?: number;
+  doi?: string;
+  arxivId?: string;
+  providers?: string[];
+  /** Paper identifiers, for web-duplicate suppression. */
+  paperDoi?: string;
+  paperArxivId?: string;
+}
+
+type AnySearchResult = Awaited<ReturnType<typeof searchWeb>>;
+
+/** Normalized DOI key shared with search.ts `paperKeys` (lowercase, no doi.org prefix). */
+function doiKey(doi: string): string {
+  return doi
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\/(dx\.)?doi\.org\//, "");
+}
+
+/** Normalized arXiv id key (lowercase, version suffix stripped), as in search.ts. */
+function arxivKey(id: string): string {
+  return id.trim().toLowerCase().replace(/v\d+$/, "");
+}
+
+/** Extract identifiers a web URL may carry: an arXiv id or a DOI in its path. */
+function identifiersInUrl(url: string): { doi?: string; arxivId?: string } {
+  let path = url;
+  try {
+    path = decodeURIComponent(new URL(url).pathname);
+  } catch {
+    // Fall back to the raw string.
+  }
+  const arxiv =
+    /arxiv\.org\/(?:abs|pdf)\/([0-9]{4}\.[0-9]{4,5}(?:v\d+)?|[a-z-]+(?:-[a-z]+)*\/\d{7}(?:v\d+)?)/i.exec(
+      url,
+    )?.[1] ?? /(?:arXiv:|arXiv\/)([0-9]{4}\.[0-9]{4,5}(?:v\d+)?)/i.exec(path)?.[1];
+  const doiMatch = /10\.\d{4,9}\/[^\s/?#]+(?:[^\s?#]*)/.exec(path);
+  return {
+    ...(arxiv ? { arxivId: arxivKey(arxiv) } : {}),
+    ...(doiMatch ? { doi: doiKey(doiMatch[0]) } : {}),
+  };
 }
 
 const FETCH_PAGE_HINT =
   "To read a source in full, call fetch_page({ url }) with the source URL above.";
 
-function renderDigest(payload: DeepResearchPayloadType, seconds: string, isError: boolean): string {
+function renderDigest(
+  payload: DeepResearchPayloadType,
+  seconds: string,
+  isError: boolean,
+  opts: { domainNote?: boolean } = {},
+): string {
   const lines: string[] = [UNTRUSTED_WEB_BANNER, ""];
   const headerParts = [
     `Query: ${payload.query}`,
@@ -398,6 +521,9 @@ function renderDigest(payload: DeepResearchPayloadType, seconds: string, isError
   if (payload.partial && payload.partialReason)
     headerParts.push(`partial: ${payload.partialReason}`);
   lines.push(headerParts.join(" | "), "");
+  // ADR 0007: domains/excludeDomains apply to web sources only; say so when
+  // they were set while academic sources were included (#115).
+  if (opts.domainNote) lines.push("Note: domain filters apply to web sources only.", "");
 
   if (isError) {
     const errors = payload.errors;
@@ -449,7 +575,19 @@ function renderDigest(payload: DeepResearchPayloadType, seconds: string, isError
   for (const number of orderedNumbers) {
     const source = payload.sources.find((s) => s.number === number);
     if (!source) continue;
-    lines.push(`### ${source.number}. ${source.title}`);
+    if (source.kind === "academic") {
+      // #115 Rendering line: authors (year), title, venue, tag and DOI.
+      const parts: string[] = [];
+      if (source.authors && source.authors.length > 0) parts.push(source.authors.join(", "));
+      if (source.year !== undefined) parts.push(`(${source.year})`);
+      parts.push(source.title);
+      if (source.venue) parts.push(source.venue);
+      parts.push("[academic]");
+      if (source.doi) parts.push(`DOI: ${source.doi}`);
+      lines.push(`### ${source.number}. ${parts.join(", ")}`);
+    } else {
+      lines.push(`### ${source.number}. ${source.title}`);
+    }
     lines.push(`URL: ${source.url}`);
     for (const passage of bySource.get(number) ?? []) {
       if (passage.heading) lines.push(`§ ${passage.heading}`);
@@ -464,14 +602,16 @@ function renderDigest(payload: DeepResearchPayloadType, seconds: string, isError
 
 export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
   const runSearch = deps.searchWeb ?? searchWeb;
+  const runAcademic = deps.searchAcademic ?? academicSearch;
   const runRead = deps.readPage ?? readFullTextPage;
   return {
     name: "deep_research",
     label: "Deep Research",
     description:
-      "Research a question through web search and page reading, returning a Digest of ranked " +
+      "Research a question through web search and academic search, returning a Digest of ranked " +
       "Passages grouped under numbered sources. depth (quick/standard/deep) sets pages read " +
-      "(6/15/30); caller queries (at most 8) always run in full. " +
+      "(6/15/30); caller queries (at most 8) always run in full. sources selects web and/or " +
+      "academic Papers (default both); Papers contribute abstract Passages. " +
       "The Digest is bounded by maxChars and marked as untrusted web data.",
     promptSnippet: "Deep research a question into a bounded Digest of cited Passages",
     parameters: Type.Object({
@@ -486,6 +626,12 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
         Type.Array(Type.String(), {
           description:
             "Caller Sub-queries to search (at most 8); they always run in full regardless of depth",
+        }),
+      ),
+      sources: Type.Optional(
+        Type.Array(StringEnum(["web", "academic"] as const), {
+          description:
+            "Source kinds to search: web, academic, or both (default both). Domain filters apply to web only; recency applies to academic Papers by year",
         }),
       ),
       maxChars: Type.Optional(
@@ -517,6 +663,7 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
         query: string;
         depth?: DeepDepth;
         queries?: string[];
+        sources?: DeepSourceKind[] | string;
         maxChars?: number;
         domains?: string[];
         excludeDomains?: string[];
@@ -532,13 +679,66 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
         params.depth && params.depth in DEEP_DEPTHS ? params.depth : "standard";
       const depthCfg = DEEP_DEPTHS[depthName];
       const callerQueries = (params.queries ?? []).map((q) => q.trim()).filter(Boolean);
+      const sourceKinds = resolveSources(params.sources);
+      const includeWeb = sourceKinds?.includes("web") ?? false;
+      const includeAcademic = sourceKinds?.includes("academic") ?? false;
+      const domainNote =
+        includeAcademic &&
+        ((params.domains?.length ?? 0) > 0 || (params.excludeDomains?.length ?? 0) > 0);
+      const renderOpts = { domainNote };
+
+      if (sourceKinds === null) {
+        const payload: DeepResearchPayloadType = {
+          query: params.query,
+          subQueries:
+            callerQueries.length > 0
+              ? callerQueries.map((text) => ({ text, origin: "caller" as const }))
+              : [{ text: params.query, origin: "caller" as const }],
+          depth: depthName,
+          sourceKinds: [],
+          passages: [],
+          sources: [],
+          skipped: { count: 0, examples: [] },
+          partial: false,
+          errors: [
+            {
+              engine: "deep_research",
+              kind: "config",
+              message:
+                'sources must name "web" and/or "academic" (or "both"); got ' +
+                JSON.stringify(params.sources),
+            },
+          ],
+          errorCount: 1,
+          stats: {
+            subQueries: Math.max(1, callerQueries.length),
+            pagesAttempted: 0,
+            pagesRead: 0,
+            passages: 0,
+            durationMs: now() - startedAt,
+          },
+          truncated: false,
+          droppedPassages: 0,
+          filters: { domains: "none", recency: "none" },
+          provenance: "untrusted_web_data",
+        };
+        const seconds = ((now() - startedAt) / 1000).toFixed(1);
+        return {
+          content: [
+            { type: "text" as const, text: renderDigest(payload, seconds, true, renderOpts) },
+          ],
+          structuredContent: payload,
+          isError: true,
+          details: {},
+        };
+      }
 
       if (callerQueries.length > MAX_CALLER_QUERIES) {
         const payload: DeepResearchPayloadType = {
           query: params.query,
           subQueries: callerQueries.map((text) => ({ text, origin: "caller" as const })),
           depth: depthName,
-          sourceKinds: ["web"],
+          sourceKinds,
           passages: [],
           sources: [],
           skipped: { count: 0, examples: [] },
@@ -565,7 +765,9 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
         };
         const seconds = ((now() - startedAt) / 1000).toFixed(1);
         return {
-          content: [{ type: "text" as const, text: renderDigest(payload, seconds, true) }],
+          content: [
+            { type: "text" as const, text: renderDigest(payload, seconds, true, renderOpts) },
+          ],
           structuredContent: payload,
           isError: true,
           details: {},
@@ -661,7 +863,49 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
           }
         });
 
-      const searches = await runSearches(subQueries);
+      // Academic searches (#115) run the same first-round Sub-queries as web
+      // (feedback round excluded, capped by depth) concurrently with the web
+      // searches inside the same search phase, under the same phase deadline
+      // and signal. Provider fan-out, per-Provider budgets and the arXiv
+      // throttle already live inside academicSearch/the Providers.
+      interface AcademicOutcome {
+        payload: AcademicSearchPayload | null;
+        threw: boolean;
+        message?: string;
+      }
+      const academicProvidersAnswered = new Set<string>();
+      let academicThrew = false;
+      let academicThrowMessage = "";
+      const runAcademicSearches = (list: SubQueryDraft[]) =>
+        mapPool(list, SEARCH_CONCURRENCY, async (sq): Promise<AcademicOutcome> => {
+          if (searchController.signal.aborted) return { payload: null, threw: false };
+          try {
+            const payload = await raceAbort(
+              runAcademic(sq.text, ACADEMIC_PAPERS_PER_CALL, "auto", {
+                signal: searchController.signal,
+              }),
+              searchController.signal,
+            );
+            for (const provider of payload.providers) academicProvidersAnswered.add(provider);
+            return { payload, threw: false };
+          } catch (error) {
+            if (searchController.signal.aborted) return { payload: null, threw: false };
+            academicThrew = true;
+            academicThrowMessage = messageOf(error);
+            return { payload: null, threw: true, message: messageOf(error) };
+          }
+        });
+
+      const firstRound = [...subQueries];
+      const webPromise: Promise<AnySearchResult[]> = includeWeb
+        ? runSearches(firstRound)
+        : Promise.resolve([]);
+      const academicPromise: Promise<AcademicOutcome[]> = includeAcademic
+        ? runAcademicSearches(
+            firstRound.filter((sq) => sq.round !== 2).slice(0, depthCfg.academicCallCap),
+          )
+        : Promise.resolve([]);
+      const [searches, academicOutcomes] = await Promise.all([webPromise, academicPromise]);
 
       // Deep feedback round (#112): after first-round results arrive, append
       // the top-scoring snippet terms to the question for up to 2 more
@@ -685,6 +929,50 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
       signal?.removeEventListener("abort", onCallerAbortSearch);
       throwIfCallerAborted();
       const anySearchFailed = searches.some((s) => s.isError);
+
+      // Papers dedup across academic calls with the existing keys (DOI >
+      // arXiv id > normalized title) via search.ts `mergePapers` — one
+      // single-Paper group per returned Paper, full abstracts kept.
+      const paperGroups: ProviderPapers[] = [];
+      for (const outcome of academicOutcomes) {
+        if (!outcome.payload) continue;
+        for (const resultPaper of outcome.payload.results) {
+          paperGroups.push({
+            provider: resultPaper.providers?.[0] ?? outcome.payload.providers[0] ?? "arxiv",
+            papers: [resultPaper],
+          });
+        }
+      }
+      const dedupedPapers: Paper[] = includeAcademic
+        ? mergePapers(paperGroups, { truncateAbstract: false })
+        : [];
+      // Degraded academic side (#115): a call threw, or fewer than 3 Providers
+      // answered AND fewer than 3 Papers came back. One Provider timing out
+      // (others answered) does not degrade the side.
+      const academicDegraded =
+        includeAcademic &&
+        (academicThrew || (academicProvidersAnswered.size < 3 && dedupedPapers.length < 3));
+      // Recency applies to Papers by year; year-less Papers are kept (#115).
+      let papersForDigest = dedupedPapers;
+      if (params.recency) {
+        const cutoffYear = Number(recencyCutoff(params.recency, new Date(now())).slice(0, 4));
+        papersForDigest = dedupedPapers.filter(
+          (resultPaper) => resultPaper.year === undefined || resultPaper.year >= cutoffYear,
+        );
+      }
+      const paperDoiKeys = new Set(
+        papersForDigest.flatMap((resultPaper) =>
+          resultPaper.doi ? [doiKey(resultPaper.doi)] : [],
+        ),
+      );
+      const paperArxivKeys = new Set(
+        papersForDigest.flatMap((resultPaper) =>
+          resultPaper.arxivId ? [arxivKey(resultPaper.arxivId)] : [],
+        ),
+      );
+      const paperCanonicalKeys = new Set(
+        papersForDigest.map((resultPaper) => canonicalUrlKey(resultPaper.url)),
+      );
 
       // Page choice: merge by canonical URL, reciprocal-rank fusion across
       // Sub-query lists, at most 2 pages per host, skip non-text extensions,
@@ -738,6 +1026,24 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
       const hostCounts = new Map<string, number>();
       let pdfCount = 0;
       for (const entry of fused) {
+        // A web URL identifying a returned Paper (canonical URL, arXiv id or
+        // DOI in the URL) is not read: the academic source wins (#115). It is
+        // merged away pre-read — not a source, counted as skipped.
+        if (includeAcademic && papersForDigest.length > 0) {
+          const ids = identifiersInUrl(entry.url);
+          const duplicatesPaper =
+            paperCanonicalKeys.has(canonicalUrlKey(entry.url)) ||
+            (ids.doi !== undefined && paperDoiKeys.has(ids.doi)) ||
+            (ids.arxivId !== undefined && paperArxivKeys.has(ids.arxivId));
+          if (duplicatesPaper) {
+            skippedResults.push({
+              url: entry.url,
+              title: entry.title,
+              reason: "duplicate of an academic source",
+            });
+            continue;
+          }
+        }
         const ext = urlExtension(entry.url);
         const isPdf = ext === "pdf";
         let reason: string | undefined;
@@ -788,6 +1094,7 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
         const base: CandidateSource = {
           url: result.url,
           title: result.title || result.url,
+          kind: "web",
           engine: result.engine,
           status: "read",
           date: result.date,
@@ -852,6 +1159,40 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
         }
       }
 
+      // Academic sources (#115): each Paper is a one-page source through the
+      // same chunker, ranked in the same BM25/IDF corpus as web chunks. No
+      // PDF is read. A Paper with no abstract gives no Passage, is listed
+      // with status "abstract" and counts as skipped ("no abstract").
+      for (const resultPaper of papersForDigest) {
+        const pageIndex = sourcesInOrder.length;
+        sourcesInOrder.push({
+          url: resultPaper.url,
+          title: resultPaper.title || resultPaper.url,
+          kind: "academic",
+          status: "abstract",
+          domain: domainOf(resultPaper.url),
+          authors: resultPaper.authors?.slice(0, 3),
+          ...(resultPaper.venue ? { venue: resultPaper.venue } : {}),
+          ...(resultPaper.year !== undefined ? { year: resultPaper.year } : {}),
+          ...(resultPaper.doi ? { doi: resultPaper.doi } : {}),
+          ...(resultPaper.arxivId ? { arxivId: resultPaper.arxivId } : {}),
+          providers: [...(resultPaper.providers ?? [])],
+          ...(resultPaper.doi ? { paperDoi: resultPaper.doi } : {}),
+          ...(resultPaper.arxivId ? { paperArxivId: resultPaper.arxivId } : {}),
+        });
+        const abstract = resultPaper.abstract?.trim();
+        if (abstract) {
+          pagesRead++;
+          chunks.push(...chunkText(abstract, pageIndex, chunks.length, false));
+        } else {
+          skippedResults.push({
+            url: resultPaper.url,
+            title: resultPaper.title || resultPaper.url,
+            reason: "no abstract",
+          });
+        }
+      }
+
       // Rank candidate Passages with BM25 against the query only; array order is rank.
       // Ranking runs on already-read pages only: no deadline extension past 100%.
       throwIfCallerAborted();
@@ -864,21 +1205,34 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
         .sort((a, b) => b.score - a.score || a.chunk.order - b.chunk.order);
 
       // Greedy near-duplicate removal, then the per-page / per-domain / total caps.
+      // Per-kind cap (#115): at most 6 of the 12 from either kind WHEN BOTH
+      // kinds have candidate Passages; a single present kind may take all 12.
+      // The per-domain cap applies to web only (a Paper has no domain cap;
+      // the per-page cap still applies to its abstract source).
+      const kindsPresent = new Set(
+        ranked.map((item) => sourcesInOrder[item.chunk.pageIndex]?.kind ?? "web"),
+      );
+      const bothKindsPresent = kindsPresent.has("web") && kindsPresent.has("academic");
       const keptShingles: Set<string>[] = [];
       const kept: typeof ranked = [];
       const perPage = new Map<number, number>();
       const perDomain = new Map<string, number>();
+      const perKind = new Map<DeepSourceKind, number>();
       for (const item of ranked) {
         const itemShingles = shingles(item.chunk.text);
         if (keptShingles.some((s) => jaccard(itemShingles, s) >= NEAR_DUP_JACCARD)) continue;
         if ((perPage.get(item.chunk.pageIndex) ?? 0) >= MAX_PER_PAGE) continue;
-        const domain = sourcesInOrder[item.chunk.pageIndex]?.domain ?? "";
-        if ((perDomain.get(domain) ?? 0) >= MAX_PER_DOMAIN) continue;
+        const candidate = sourcesInOrder[item.chunk.pageIndex];
+        const kind = candidate?.kind ?? "web";
+        if (bothKindsPresent && (perKind.get(kind) ?? 0) >= MAX_PER_KIND_WHEN_BOTH) continue;
+        const domain = candidate?.domain ?? "";
+        if (kind === "web" && (perDomain.get(domain) ?? 0) >= MAX_PER_DOMAIN) continue;
         if (kept.length >= MAX_PASSAGES) break;
         kept.push(item);
         keptShingles.push(itemShingles);
         perPage.set(item.chunk.pageIndex, (perPage.get(item.chunk.pageIndex) ?? 0) + 1);
-        perDomain.set(domain, (perDomain.get(domain) ?? 0) + 1);
+        if (kind === "web") perDomain.set(domain, (perDomain.get(domain) ?? 0) + 1);
+        perKind.set(kind, (perKind.get(kind) ?? 0) + 1);
       }
 
       // Deduplicated Engine errors (ADR 0004), capped at 5 listed plus a total count.
@@ -895,6 +1249,15 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
           hint: hintFor(fallback),
         });
       }
+      if (academicDegraded) {
+        allErrors.push({
+          engine: "academic_search",
+          kind: "network",
+          message: academicThrew
+            ? `academic search failed: ${academicThrowMessage}`
+            : `the academic side degraded: ${academicProvidersAnswered.size} Provider(s) answered and ${dedupedPapers.length} Paper(s) returned`,
+        });
+      }
       if (deadlineHit) {
         allErrors.push({
           engine: "deep_research",
@@ -904,51 +1267,62 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
       }
 
       // `partial` (ADR 0007): set only when the deadline hit, reading stopped
-      // for time, or a Sub-query got no answer from any Engine. A Fallback, a
-      // single slow Engine/Provider timeout and individual blocked/oversize
-      // pages do NOT set it (they stay in errors[]/source statuses). The
-      // academic degraded-side case joins here with #115.
+      // for time, a Sub-query got no answer from any Engine, or the academic
+      // side degraded (#115). A Fallback, a single slow Engine/Provider
+      // timeout and individual blocked/oversize pages do NOT set it (they
+      // stay in errors[]/source statuses).
       const partialReason = deadlineHit
         ? "the deadline hit"
         : readingStoppedForTime
           ? "reading stopped for time"
           : anySearchFailed
             ? "a Sub-query got no answer from any Engine"
-            : undefined;
+            : academicDegraded
+              ? "the academic side degraded"
+              : undefined;
 
       const buildPayload = (passages: DeepPassage[], dropped: number): DeepResearchPayloadType => {
-        // Number sources by their best Passage; failed sources follow.
+        // Number sources by their best Passage; failed sources follow, then
+        // academic sources with no returned Passage (e.g. no abstract, #115).
         const numbering = new Map<number, number>();
         const orderedSources: DeepSource[] = [];
         let next = 1;
+        const toDeepSource = (candidate: CandidateSource, number: number): DeepSource => ({
+          number,
+          url: candidate.url,
+          title: candidate.title,
+          kind: candidate.kind,
+          ...(candidate.engine ? { engine: candidate.engine } : {}),
+          status: candidate.status,
+          ...(candidate.snippet ? { snippet: candidate.snippet } : {}),
+          ...(candidate.reason ? { reason: candidate.reason } : {}),
+          ...(candidate.kind === "academic"
+            ? {
+                ...(candidate.authors ? { authors: candidate.authors } : {}),
+                ...(candidate.venue ? { venue: candidate.venue } : {}),
+                ...(candidate.year !== undefined ? { year: candidate.year } : {}),
+                ...(candidate.doi ? { doi: candidate.doi } : {}),
+                ...(candidate.arxivId ? { arxivId: candidate.arxivId } : {}),
+                ...(candidate.providers ? { providers: candidate.providers } : {}),
+              }
+            : {}),
+        });
         for (const passage of passages) {
           if (numbering.has(passage.source)) continue;
           const candidate = sourcesInOrder[passage.source];
           if (!candidate) continue;
           numbering.set(passage.source, next);
-          orderedSources.push({
-            number: next++,
-            url: candidate.url,
-            title: candidate.title,
-            kind: "web",
-            engine: candidate.engine,
-            status: candidate.status,
-            ...(candidate.snippet ? { snippet: candidate.snippet } : {}),
-            ...(candidate.reason ? { reason: candidate.reason } : {}),
-          });
+          orderedSources.push(toDeepSource(candidate, next++));
         }
         for (const [idx, candidate] of sourcesInOrder.entries()) {
           if (!candidate || candidate.status !== "failed" || numbering.has(idx)) continue;
           numbering.set(idx, next);
-          orderedSources.push({
-            number: next++,
-            url: candidate.url,
-            title: candidate.title,
-            kind: "web",
-            engine: candidate.engine,
-            status: candidate.status,
-            ...(candidate.reason ? { reason: candidate.reason } : {}),
-          });
+          orderedSources.push(toDeepSource(candidate, next++));
+        }
+        for (const [idx, candidate] of sourcesInOrder.entries()) {
+          if (!candidate || candidate.kind !== "academic" || numbering.has(idx)) continue;
+          numbering.set(idx, next);
+          orderedSources.push(toDeepSource(candidate, next++));
         }
         const renumbered = passages.map((p) => ({
           ...p,
@@ -958,7 +1332,7 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
           query: params.query,
           subQueries: subQueries.map(({ text, origin }) => ({ text, origin })),
           depth: depthName,
-          sourceKinds: ["web"],
+          sourceKinds,
           passages: renumbered,
           sources: orderedSources,
           skipped: {
@@ -1000,7 +1374,7 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
       const secondsNow = () => ((now() - startedAt) / 1000).toFixed(1);
       while (
         current.length > 0 &&
-        (renderDigest(payload, secondsNow(), false).length > maxChars ||
+        (renderDigest(payload, secondsNow(), false, renderOpts).length > maxChars ||
           JSON.stringify(payload).length > maxChars)
       ) {
         current = current.slice(0, -1);
@@ -1021,9 +1395,12 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
       }
 
       const gathered = payload.passages.length > 0;
-      const startedSources = sourcesInOrder.filter((s) => s !== undefined);
+      const startedSources = sourcesInOrder.filter(
+        (s): s is CandidateSource => s !== undefined && s.kind === "web",
+      );
       const failedSomething =
         anySearchFailed ||
+        academicThrew ||
         deadlineHit ||
         readingStoppedForTime ||
         (readsStarted > 0 &&
@@ -1038,7 +1415,9 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
       };
 
       return {
-        content: [{ type: "text" as const, text: renderDigest(payload, secondsNow(), isError) }],
+        content: [
+          { type: "text" as const, text: renderDigest(payload, secondsNow(), isError, renderOpts) },
+        ],
         structuredContent: payload,
         isError,
         details: {},

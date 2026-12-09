@@ -65,7 +65,7 @@ const DEPTHS = ["quick", "standard", "deep"] as const;
 type OptDef = {
   flag: string;
   key: string;
-  kind: "number" | "enum" | "string" | "repeatable-string" | "boolean";
+  kind: "number" | "enum" | "string" | "repeatable-string" | "boolean" | "sources";
   values?: readonly string[];
   required?: boolean;
 };
@@ -124,6 +124,7 @@ const SPECS = {
     options: [
       { flag: "--depth", key: "depth", kind: "string", values: DEPTHS },
       { flag: "--queries", key: "queries", kind: "repeatable-string" },
+      { flag: "--sources", key: "sources", kind: "sources" },
       { flag: "--max-chars", key: "maxChars", kind: "number" },
       { flag: "--domain", key: "domains", kind: "repeatable-string" },
       { flag: "--exclude-domain", key: "excludeDomains", kind: "repeatable-string" },
@@ -146,7 +147,7 @@ Usage:
   pi-research download <paperId>
   pi-research fetch <url> [--max-chars N] [--browser]
   pi-research web <query> [--engine auto|${WEB_ENGINE_NAMES.join("|")}] [--num-results N] [--domain D]... [--exclude-domain D]... [--recency day|week|month|year]
-  pi-research deep <query> [--depth quick|standard|deep] [--queries Q]... [--max-chars N] [--domain D]... [--exclude-domain D]... [--recency day|week|month|year]
+  pi-research deep <query> [--depth quick|standard|deep] [--queries Q]... [--sources web,academic] [--max-chars N] [--domain D]... [--exclude-domain D]... [--recency day|week|month|year]
   pi-research mcp [--tools all|core,cite,snowball|<tool>[,...]]  Start the stdio MCP server
 
 Global flags:
@@ -186,6 +187,30 @@ function parseArgs(command: Command, spec: CmdSpec, tokens: string[]): Record<st
         throw new CliError(`Flag ${opt.flag} requires a positive integer, got '${raw}'`);
       }
       params[opt.key] = n;
+    } else if (opt.kind === "sources") {
+      // `--sources web,academic` (or `both`): expand to the tool's kind array.
+      const kinds = new Set<string>();
+      for (const token of raw
+        .split(",")
+        .map((t) => t.trim().toLowerCase())
+        .filter(Boolean)) {
+        if (token === "both") {
+          kinds.add("web");
+          kinds.add("academic");
+        } else if (token === "web" || token === "academic") {
+          kinds.add(token);
+        } else {
+          throw new CliError(
+            `Invalid value '${raw}' for ${opt.flag} (expected web | academic | web,academic | both)`,
+          );
+        }
+      }
+      if (kinds.size === 0) {
+        throw new CliError(
+          `Invalid value '${raw}' for ${opt.flag} (expected web | academic | web,academic | both)`,
+        );
+      }
+      params[opt.key] = ["web", "academic"].filter((k) => kinds.has(k));
     } else if (opt.kind === "repeatable-string") {
       const list = (params[opt.key] as string[] | undefined) ?? [];
       list.push(raw);
