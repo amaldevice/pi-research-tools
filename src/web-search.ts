@@ -1,6 +1,12 @@
-import { AUTO_ENGINE_NAMES, EngineFailure, engineByName } from "./engines/registry.js";
+import { applyClientFilters, normalizeDomains, type NormalizedFilters } from "./engines/filters.js";
+import {
+  AUTO_ENGINE_NAMES,
+  EngineFailure,
+  engineByName,
+  type WebEngine,
+} from "./engines/registry.js";
 import { applyEngineFailure, engineState } from "./engines/state.js";
-import type { FallbackEntry, WebSearchPayload } from "./types.js";
+import type { FallbackEntry, RecencyFilter, WebSearchFilters, WebSearchPayload } from "./types.js";
 
 export { resetEngineState, transitionForKind } from "./engines/state.js";
 
@@ -8,7 +14,24 @@ export interface WebSearchParams {
   query: string;
   numResults?: number;
   engine?: string;
+  domains?: string[];
+  excludeDomains?: string[];
+  recency?: RecencyFilter;
   signal?: AbortSignal;
+}
+
+/**
+ * How the requested filters were enforced for one Engine (#67): native when
+ * the Engine received them, otherwise `client` for domains (exactly
+ * enforceable) and `partial` for recency (known dates dropped, undated kept).
+ * No filter requested records `none`.
+ */
+function filtersFor(engine: WebEngine, filters: NormalizedFilters): WebSearchFilters {
+  const domainRequested = filters.domains.length > 0 || filters.excludeDomains.length > 0;
+  return {
+    domains: !domainRequested ? "none" : engine.filters.domains === "native" ? "native" : "client",
+    recency: !filters.recency ? "none" : engine.filters.recency === "native" ? "native" : "partial",
+  };
 }
 
 const DEFAULT_NUM_RESULTS = 10;
@@ -34,6 +57,11 @@ export async function searchWeb(params: WebSearchParams): Promise<{
   isError: boolean;
 }> {
   const numResults = clampNumResults(params.numResults);
+  const filters: NormalizedFilters = {
+    domains: normalizeDomains(params.domains),
+    excludeDomains: normalizeDomains(params.excludeDomains),
+    recency: params.recency,
+  };
   const named = params.engine && params.engine !== "auto" ? params.engine : undefined;
   const candidates = named ? [named] : [...AUTO_ENGINE_NAMES];
   const startedAt = Date.now();
@@ -114,24 +142,29 @@ export async function searchWeb(params: WebSearchParams): Promise<{
       controller.abort();
     }, budgetMs);
     const aborted = new Promise<never>((_resolve, reject) => {
-      controller.signal.addEventListener(
-        "abort",
-        () => reject(new Error("aborted")),
-        { once: true },
-      );
+      controller.signal.addEventListener("abort", () => reject(new Error("aborted")), {
+        once: true,
+      });
     });
 
     try {
       const searchPromise = engine.search({
         query: params.query,
         numResults,
+        domains: filters.domains,
+        excludeDomains: filters.excludeDomains,
+        recency: filters.recency,
         signal: controller.signal,
       });
       // An attempt that lost the race may settle later; that is never unhandled.
       searchPromise.catch(() => {});
-      const results = await Promise.race([searchPromise, aborted]);
+      const rawResults = await Promise.race([searchPromise, aborted]);
       clearTimeout(timer);
       params.signal?.removeEventListener("abort", onUserAbort);
+      // Domain/recency filters are always re-applied client-side (#67), so an
+      // Engine that mis-filters cannot leak off-domain or stale results.
+      const results = applyClientFilters(rawResults, filters);
+      payload.filters = filtersFor(engine, filters);
 
       if (results.length > 0) {
         payload.engine = name;
