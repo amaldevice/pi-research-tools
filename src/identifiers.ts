@@ -22,7 +22,7 @@ const IEEE_PREFIX = /^ieee:\s*(\d+)$/i;
 function unknown(input: string): Identifier {
   return {
     type: "unknown",
-    message: `Cannot identify "${input}" as a DOI, arXiv id, GARUDA id/URL, IEEE article number/URL, or http(s) URL.`,
+    message: `Cannot identify "${input}" as a DOI, arXiv id, GARUDA id/URL, ieee:<articleNumber> or an ieeexplore.ieee.org/document/<articleNumber> URL, or http(s) URL.`,
   };
 }
 

@@ -553,7 +553,7 @@ describe("paper_detail tool", () => {
 
     expect(result.isError).toBe(true);
     expect(result.structuredContent).toBeUndefined();
-    expect(result.content[0].text).toContain("IEEE");
+    expect(result.content[0].text).toContain("Could not resolve IEEE article 10123456:");
     expect(result.content[0].text).toContain("xplGlobal.document.metadata");
   });
 
@@ -570,10 +570,14 @@ describe("paper_detail tool", () => {
     expect(result.content[0].text).toContain("IEEE");
   });
 
-  it("fails with an IEEE-named error when metadata has no usable title or abstract", async () => {
+  it("fails with an IEEE-named error when metadata has no usable title", async () => {
     for (const metadata of [
       { abstract: "Only an abstract.", articleNumber: "10123456" },
-      { articleTitle: "Only a title.", articleNumber: "10123456" },
+      {
+        articleTitle: { text: "Object title" },
+        abstract: "An abstract.",
+        articleNumber: "10123456",
+      },
     ]) {
       stubFetch([
         [
@@ -588,6 +592,139 @@ describe("paper_detail tool", () => {
       expect(result.structuredContent).toBeUndefined();
       expect(result.content[0].text).toContain("IEEE");
     }
+  });
+
+  it("returns an IEEE paper without an abstract when metadata has a title but no abstract", async () => {
+    stubFetch([
+      [
+        /ieeexplore\.ieee\.org\/document\//,
+        `<script>xplGlobal.document.metadata = ${JSON.stringify({
+          articleTitle: "Only a title.",
+          publicationTitle: "IEEE Access",
+          publicationYear: 2022,
+          articleNumber: "10123456",
+        })};</script>`,
+      ],
+    ]);
+
+    const result = await paperDetailTool.execute("call-1", {
+      id: "https://ieeexplore.ieee.org/document/10123456",
+    });
+
+    expect(result.isError).not.toBe(true);
+    const paper = result.structuredContent!.paper;
+    expect(paper.title).toBe("Only a title.");
+    expect(paper.abstract).toBeUndefined();
+    expect(paper.providers).toContain("ieee");
+  });
+
+  it("guards IEEE metadata field types before mapping them", async () => {
+    stubFetch([
+      [
+        /ieeexplore\.ieee\.org\/document\//,
+        `<script>xplGlobal.document.metadata = ${JSON.stringify({
+          articleTitle: "Guarded Title",
+          abstract: "Guarded abstract.",
+          authors: [{ name: "Jane Doe" }, { preferredName: { nested: true } }, 42],
+          publicationYear: true,
+          publicationTitle: { name: "Object Venue" },
+          doi: { value: "10.1109/OBJECT" },
+          articleNumber: "10123456",
+        })};</script>`,
+      ],
+    ]);
+
+    const result = await paperDetailTool.execute("call-1", {
+      id: "https://ieeexplore.ieee.org/document/10123456",
+    });
+
+    expect(result.isError).not.toBe(true);
+    const paper = result.structuredContent!.paper;
+    expect(paper.authors).toEqual(["Jane Doe"]);
+    expect(paper.year).toBeUndefined();
+    expect(paper.venue).toBeUndefined();
+    expect(paper.doi).toBeUndefined();
+    expect(JSON.stringify(paper)).not.toContain("[object Object]");
+  });
+
+  it("enriches an IEEE paper by DOI while keeping the IEEE record selected", async () => {
+    const ieeeAbstract =
+      "The IEEE page abstract is deliberately the longest abstract in this fan-out so the longest-abstract merge rule keeps it.";
+    const metadata = {
+      articleTitle: "IEEE Page Title",
+      authors: [{ preferredName: "IEEE Author" }],
+      publicationTitle: "IEEE Access",
+      publicationYear: 2023,
+      doi: "10.1109/ACCESS.2023.10123456",
+      abstract: ieeeAbstract,
+      articleNumber: "10123456",
+    };
+    const { calls } = stubFetch([
+      [
+        /ieeexplore\.ieee\.org\/document\/10123456/,
+        `<script>xplGlobal.document.metadata = ${JSON.stringify(metadata)};</script>`,
+      ],
+      [
+        /api\.crossref\.org\/works\//,
+        {
+          message: {
+            DOI: "10.1109/ACCESS.2023.10123456",
+            title: ["Crossref Title"],
+            "container-title": ["Crossref Journal"],
+            published: { "date-parts": [[2020, 3, 1]] },
+            abstract: "Short Crossref abstract.",
+            URL: "https://doi.org/10.1109/ACCESS.2023.10123456",
+          },
+        },
+      ],
+      [
+        /api\.openalex\.org\/works\//,
+        {
+          id: "https://openalex.org/W9",
+          doi: "https://doi.org/10.1109/ACCESS.2023.10123456",
+          title: "OpenAlex Title",
+          publication_year: 2021,
+          authorships: [],
+          primary_location: { source: { display_name: "OpenAlex Journal" } },
+        },
+      ],
+      [
+        /api\.semanticscholar\.org\/graph\/v1\/paper\//,
+        {
+          paperId: "s2-ieee",
+          title: "S2 Title",
+          abstract: "Short S2 abstract.",
+          externalIds: { DOI: "10.1109/ACCESS.2023.10123456" },
+          url: "https://www.semanticscholar.org/paper/s2-ieee",
+        },
+      ],
+    ]);
+
+    const result = await paperDetailTool.execute("call-1", {
+      id: "https://ieeexplore.ieee.org/document/10123456",
+    });
+
+    expect(result.isError).not.toBe(true);
+    const paper = result.structuredContent!.paper;
+    expect(calls.some((url) => url.includes("api.crossref.org"))).toBe(true);
+    expect(calls.some((url) => url.includes("api.openalex.org"))).toBe(true);
+    expect(calls.some((url) => url.includes("semanticscholar.org"))).toBe(true);
+    expect(paper.providers).toContain("ieee");
+    // Actual mergePapers behaviour: Crossref (priority 0) supplies the title,
+    // while IEEE stays the selected record and its longest abstract wins.
+    expect(paper.title).toBe("Crossref Title");
+    expect(paper.abstract).toBe(ieeeAbstract);
+    expect(paper.authors).toEqual(["IEEE Author"]);
+  });
+
+  it("describes the IEEE prefix form explicitly", () => {
+    const ieeeForm = "`ieee:<articleNumber>`";
+    expect(paperDetailTool.description).toContain(ieeeForm);
+    expect(paperDetailTool.description).toContain("ieeexplore.ieee.org/document/<articleNumber>");
+    expect(paperDetailTool.promptSnippet).toContain(ieeeForm);
+    expect(
+      (paperDetailTool.parameters.properties.id as unknown as { description: string }).description,
+    ).toContain(ieeeForm);
   });
 
   it("reports every provider outcome when all lookups are empty", async () => {

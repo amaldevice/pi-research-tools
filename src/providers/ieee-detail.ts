@@ -1,5 +1,5 @@
 import type { Paper } from "../types.js";
-import { bareDoi, clean } from "../text.js";
+import { ieeeDocumentUrl, ieeeRecordToPaper } from "./ieee.js";
 import { PROVIDER_TIMEOUT_MS } from "./timeouts.js";
 
 // IEEE Xplore article page — best-effort, like the REST search in ieee.ts.
@@ -7,16 +7,12 @@ import { PROVIDER_TIMEOUT_MS } from "./timeouts.js";
 //   xplGlobal.document.metadata = {...};
 // Terms of use for the page fetch were not verified; keep it to paper_detail only.
 
-export function ieeeDocumentUrl(articleNumber: string): string {
-  return `https://ieeexplore.ieee.org/document/${articleNumber}`;
-}
-
 /**
  * Extract the balanced JSON object assigned to `xplGlobal.document.metadata`.
  * String-aware brace counting (quotes and backslash escapes) so braces or
  * quotes inside string values cannot truncate the object early.
  */
-export function extractIeeeMetadata(html: string): Record<string, unknown> {
+function extractIeeeMetadata(html: string): Record<string, unknown> {
   const marker = "xplGlobal.document.metadata";
   const at = html.indexOf(marker);
   if (at === -1) throw new Error("IEEE page has no xplGlobal.document.metadata blob");
@@ -56,46 +52,15 @@ export function extractIeeeMetadata(html: string): Record<string, unknown> {
   throw new Error("IEEE page metadata blob is truncated");
 }
 
-/** Map one metadata blob onto a Paper, reusing parseIeeeResponse's field names. */
-export function ieeeMetadataToPaper(
-  metadata: Record<string, unknown>,
-  articleNumber: string,
-): Paper {
-  const title = clean(String(metadata.articleTitle ?? metadata.title ?? ""));
-  if (!title) throw new Error("IEEE page metadata has no article title");
-
-  const abstract = clean(String(metadata.abstract ?? ""));
-  if (!abstract) throw new Error("IEEE page metadata has no abstract");
-
-  const rawAuthors: unknown[] = Array.isArray(metadata.authors) ? metadata.authors : [];
-  const authors = rawAuthors
-    .map((author) =>
-      clean(
-        typeof author === "string"
-          ? author
-          : String((author as any)?.preferredName ?? (author as any)?.name ?? ""),
-      ),
-    )
-    .filter(Boolean);
-
-  const doi = bareDoi(typeof metadata.doi === "string" ? metadata.doi : undefined, true);
-  const venue =
-    clean(String(metadata.publicationTitle ?? metadata.venue ?? metadata.publication ?? "")) ||
-    undefined;
-  const yearRaw = metadata.publicationYear ?? metadata.year;
-  const year = typeof yearRaw === "number" ? yearRaw : Number(yearRaw);
-  const number = clean(String(metadata.articleNumber ?? articleNumber));
-
-  return {
-    title,
-    url: number ? ieeeDocumentUrl(number) : "",
-    ...(doi ? { doi } : {}),
-    authors,
-    ...(venue ? { venue } : {}),
-    ...(Number.isFinite(year) && yearRaw !== undefined && yearRaw !== "" ? { year } : {}),
-    abstract,
-    providers: ["ieee"],
-  };
+/**
+ * Map one metadata blob onto a Paper via the shared IEEE record mapper.
+ * A usable title is required; a missing abstract is tolerated (DOI enrichment
+ * may fill it later).
+ */
+function ieeeMetadataToPaper(metadata: Record<string, unknown>, articleNumber: string): Paper {
+  const paper = ieeeRecordToPaper(metadata, ieeeDocumentUrl(articleNumber));
+  if (!paper) throw new Error("IEEE page metadata has no article title");
+  return paper;
 }
 
 export async function fetchIeeeDetail(
