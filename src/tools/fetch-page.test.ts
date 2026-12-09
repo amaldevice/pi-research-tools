@@ -7,6 +7,50 @@ import { createFetchPageTool, fetchPageTool } from "./fetch-page.js";
 const LONG = "Maisie the cat sat on the mat and watched the rain fall outside. ".repeat(10);
 const BIG = "x".repeat(5 * 1024 * 1024 + 1024);
 
+/** Minimal valid multi-page PDF: one text marker line per page. */
+function makePdf(pageTexts: string[]): Buffer {
+  const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+  const objects: string[] = [];
+  // 1: catalog, 2: pages, 3: font; then per page: page object + content stream.
+  const kids = pageTexts.map((_, i) => `${4 + i * 2} 0 R`).join(" ");
+  objects.push("<< /Type /Catalog /Pages 2 0 R >>");
+  objects.push(`<< /Type /Pages /Kids [${kids}] /Count ${pageTexts.length} >>`);
+  objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+  pageTexts.forEach((text, i) => {
+    const stream = `BT /F1 10 Tf 72 720 Td (${esc(text)}) Tj ET`;
+    objects.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${5 + i * 2} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`,
+    );
+    objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+  });
+  let pdf = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  objects.forEach((obj, i) => {
+    offsets.push(pdf.length);
+    pdf += `${i + 1} 0 obj\n${obj}\nendobj\n`;
+  });
+  const xrefAt = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const off of offsets) pdf += `${String(off).padStart(10, "0")} 00000 n \n`;
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefAt}\n%%EOF\n`;
+  return Buffer.from(pdf, "ascii");
+}
+
+const PDF_PAGE_1 =
+  "Alpha marker one on the first page of the document with enough text to pass the thin check";
+const PDF_PAGE_2 =
+  "Bravo marker two on the second page of the document with enough text to pass the thin check";
+const PDF_PAGE_3 =
+  "Charlie marker three on the third page of the document with enough text to pass thin check";
+const PDF_FIXTURE = makePdf([PDF_PAGE_1, PDF_PAGE_2, PDF_PAGE_3]);
+const PDF_TOO_MANY_PAGES = makePdf(
+  Array.from({ length: 101 }, (_, i) => `Filler page number ${i + 1} with some text`),
+);
+const PDF_OVER_CAP = Buffer.concat([
+  Buffer.from("%PDF-1.4\n"),
+  Buffer.alloc(20 * 1024 * 1024 + 1024, 0x78),
+]);
+
 let server: Server;
 let base = "";
 let lastAccept = "";
@@ -58,7 +102,13 @@ beforeAll(async () => {
       case "/html":
         return send(200, "<html><body>hi</body></html>", "text/html");
       case "/pdf":
+        return send(200, PDF_FIXTURE, "application/pdf");
+      case "/pdf-invalid":
         return send(200, "%PDF-1.4 fake", "application/pdf");
+      case "/pdf-many-pages":
+        return send(200, PDF_TOO_MANY_PAGES, "application/pdf");
+      case "/pdf-over-cap":
+        return send(200, PDF_OVER_CAP, "application/pdf");
       case "/big":
         return send(200, BIG, "text/plain");
       case "/big-gzip":
@@ -169,7 +219,6 @@ describe("fetch_page text routing", () => {
     for (const [path, type] of [
       ["/binary", "image/png"],
       ["/html", "text/html"],
-      ["/pdf", "application/pdf"],
     ] as const) {
       const result = await tool.execute("t", { url: `${base}${path}` });
       expect(result.isError).toBe(true);
@@ -231,6 +280,51 @@ describe("fetch_page URL and address safety", () => {
     expect(result.isError).toBe(true);
     expect(textOf(result)).toMatch(/redirect/i);
     expect(loopHits).toBe(6);
+  });
+});
+
+describe("fetch_page PDF", () => {
+  it("returns PDF text in reading order", async () => {
+    const result = await testTool().execute("t", { url: `${base}/pdf` });
+    expect(result.isError).toBeFalsy();
+    const payload = payloadOf(result);
+    expect(payload.contentType).toBe("application/pdf");
+    expect(payload.strategy).toBe("http");
+    expect(payload.thin).toBe(false);
+    const i1 = payload.content.indexOf(PDF_PAGE_1);
+    const i2 = payload.content.indexOf(PDF_PAGE_2);
+    const i3 = payload.content.indexOf(PDF_PAGE_3);
+    expect(i1, "page 1 text").toBeGreaterThanOrEqual(0);
+    expect(i2, "page 2 text after page 1").toBeGreaterThan(i1);
+    expect(i3, "page 3 text after page 2").toBeGreaterThan(i2);
+    expect(textOf(result)).toContain(PDF_PAGE_1);
+  });
+
+  it("flows PDF text through maxChars truncation like any page", async () => {
+    const full = payloadOf(await testTool().execute("t", { url: `${base}/pdf` }));
+    const result = await testTool().execute("t", { url: `${base}/pdf`, maxChars: 10 });
+    const payload = payloadOf(result);
+    expect(payload.content).toBe(full.content.slice(0, 10));
+    expect(payload.truncated).toBe(true);
+    expect(payload.totalChars).toBe(full.content.length);
+    expect(textOf(result)).toContain(`Truncated: 10 of ${full.content.length} characters`);
+  });
+
+  it("errors when a PDF exceeds 100 pages (not truncated)", async () => {
+    const result = await testTool().execute("t", { url: `${base}/pdf-many-pages` });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toMatch(/100 pages|page cap/i);
+  });
+
+  it("errors when a PDF body exceeds the 20 MB cap (not the 5 MB text cap)", async () => {
+    const result = await testTool().execute("t", { url: `${base}/pdf-over-cap` });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toMatch(/20 ?MB/);
+  });
+
+  it("errors on an invalid PDF body", async () => {
+    const result = await testTool().execute("t", { url: `${base}/pdf-invalid` });
+    expect(result.isError).toBe(true);
   });
 });
 

@@ -13,6 +13,8 @@ await build({
   format: "esm",
   target: "node22",
   alias: { "@earendil-works/pi-ai": shim },
+  // Fetch extraction deps stay external (ADR 0005): resolved from node_modules at runtime.
+  external: ["unpdf"],
   banner: { js: "#!/usr/bin/env node" },
   logLevel: "info",
 });
