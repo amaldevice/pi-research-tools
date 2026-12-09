@@ -79,4 +79,86 @@ export interface FetchResult {
   error?: string;
 }
 
+/** Payload returned by fetch_page; also its declared outputSchema (spec #60). */
+export const FetchPagePayload = Type.Object({
+  url: Type.String(),
+  finalUrl: Type.String({ description: "Final URL after redirects." }),
+  title: Type.String(),
+  content: Type.String(),
+  contentType: Type.String({ description: "Normalized media type of the response." }),
+  truncated: Type.Boolean(),
+  totalChars: Type.Number({
+    description: "Length of the full extracted text, before the maxChars cut.",
+  }),
+  thin: Type.Boolean({ description: "True when a 2xx page extracted to under 200 characters." }),
+  strategy: Type.Union([Type.Literal("http"), Type.Literal("browser")]),
+  provenance: Type.Literal("untrusted_web_data"),
+});
+export type FetchPagePayload = Static<typeof FetchPagePayload>;
+
 export type RecencyFilter = "day" | "week" | "month" | "year";
+
+/** How a web search Engine signalled a failure (#60). Each Engine adapter maps its own signals to a kind. */
+export const ENGINE_ERROR_KINDS = [
+  "auth",
+  "config",
+  "quota",
+  "rate_limit",
+  "blocked",
+  "transient",
+  "network",
+] as const;
+export type EngineErrorKind = (typeof ENGINE_ERROR_KINDS)[number];
+
+/** One web result from search_web. Snippets are cut at 600 chars by the tool. */
+export const WebResult = Type.Object({
+  title: Type.String(),
+  url: Type.String(),
+  snippet: Type.String(),
+  engine: Type.String(),
+  publishedDate: Type.Optional(Type.String({ description: "YYYY-MM-DD when known." })),
+});
+export type WebResult = Static<typeof WebResult>;
+
+const engineErrorKind = Type.Union([
+  Type.Literal("auth"),
+  Type.Literal("config"),
+  Type.Literal("quota"),
+  Type.Literal("rate_limit"),
+  Type.Literal("blocked"),
+  Type.Literal("transient"),
+  Type.Literal("network"),
+]);
+
+/** One Engine that failed before the answer (or, on total failure, every Engine that was tried). */
+export const FallbackEntry = Type.Object({
+  engine: Type.String(),
+  kind: engineErrorKind,
+  message: Type.String(),
+});
+export type FallbackEntry = Static<typeof FallbackEntry>;
+
+export const WebSearchFilters = Type.Object({
+  domains: Type.Union([Type.Literal("native"), Type.Literal("client"), Type.Literal("none")]),
+  recency: Type.Union([
+    Type.Literal("native"),
+    Type.Literal("client"),
+    Type.Literal("partial"),
+    Type.Literal("none"),
+  ]),
+});
+export type WebSearchFilters = Static<typeof WebSearchFilters>;
+
+/** Payload returned by search_web; also its declared outputSchema. */
+export const WebSearchPayload = Type.Object({
+  query: Type.String(),
+  engine: Type.Union([Type.String(), Type.Null()], {
+    description: "Engine that answered, or null when every Engine failed.",
+  }),
+  results: Type.Array(WebResult),
+  fallbacks: Type.Array(FallbackEntry),
+  tried: Type.Array(Type.String(), { description: "Engines tried, in order." }),
+  filters: WebSearchFilters,
+  provenance: Type.Literal("untrusted_web_data"),
+});
+export type WebSearchPayload = Static<typeof WebSearchPayload>;

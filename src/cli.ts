@@ -3,6 +3,7 @@
  * tests can import and drive it with injected tools. `src/cli-main.ts` is the thin
  * entrypoint that writes to stdout/stderr and sets the exit code.
  */
+import { WEB_ENGINE_NAMES } from "./engines/registry.js";
 import { messageOf } from "./errors.js";
 
 export interface ToolResult {
@@ -24,6 +25,8 @@ export type ToolMap = {
   alpha: CliTool;
   hf: CliTool;
   download: CliTool;
+  fetch: CliTool;
+  web: CliTool;
 };
 
 export interface CliOutput {
@@ -54,11 +57,13 @@ const FORMATS = [
 const DIRECTIONS = ["backward", "forward", "both"] as const;
 const MODES = ["semantic", "keyword", "agentic", "both", "all"] as const;
 const TYPES = ["model", "dataset", "space", "all"] as const;
+const WEB_ENGINES = ["auto", ...WEB_ENGINE_NAMES] as const;
+const RECENCIES = ["day", "week", "month", "year"] as const;
 
 type OptDef = {
   flag: string;
   key: string;
-  kind: "number" | "enum";
+  kind: "number" | "enum" | "string" | "repeatable-string" | "boolean";
   values?: readonly string[];
   required?: boolean;
 };
@@ -95,6 +100,23 @@ const SPECS = {
     options: [{ flag: "--type", key: "type", kind: "enum", values: TYPES }, NUM_RESULTS],
   },
   download: { arg: { name: "paperId", key: "paperId" }, options: [] },
+  fetch: {
+    arg: { name: "url", key: "url" },
+    options: [
+      { flag: "--max-chars", key: "maxChars", kind: "number" },
+      { flag: "--browser", key: "browser", kind: "boolean" },
+    ],
+  },
+  web: {
+    arg: { name: "query", key: "query" },
+    options: [
+      { flag: "--engine", key: "engine", kind: "enum", values: WEB_ENGINES },
+      NUM_RESULTS,
+      { flag: "--domain", key: "domains", kind: "repeatable-string" },
+      { flag: "--exclude-domain", key: "excludeDomains", kind: "repeatable-string" },
+      { flag: "--recency", key: "recency", kind: "string", values: RECENCIES },
+    ],
+  },
 } satisfies Record<string, CmdSpec>;
 
 type Command = keyof typeof SPECS;
@@ -109,6 +131,8 @@ Usage:
   pi-research alpha <query> [--mode semantic|keyword|agentic|both|all]
   pi-research hf <query> [--type model|dataset|space|all] [--num-results N]
   pi-research download <paperId>
+  pi-research fetch <url> [--max-chars N] [--browser]
+  pi-research web <query> [--engine auto|${WEB_ENGINE_NAMES.join("|")}] [--num-results N] [--domain D]... [--exclude-domain D]... [--recency day|week|month|year]
 
 Global flags:
   --json        Print the structured payload as pretty JSON instead of the rendering
@@ -134,6 +158,10 @@ function parseArgs(command: Command, spec: CmdSpec, tokens: string[]): Record<st
 
     const opt = byFlag.get(token);
     if (!opt) throw new CliError(`Unknown flag for ${command}: ${token}`);
+    if (opt.kind === "boolean") {
+      params[opt.key] = true;
+      continue;
+    }
     const raw = tokens[++i];
     if (raw === undefined) throw new CliError(`Flag ${opt.flag} requires a value`);
 
@@ -143,6 +171,17 @@ function parseArgs(command: Command, spec: CmdSpec, tokens: string[]): Record<st
         throw new CliError(`Flag ${opt.flag} requires a positive integer, got '${raw}'`);
       }
       params[opt.key] = n;
+    } else if (opt.kind === "repeatable-string") {
+      const list = (params[opt.key] as string[] | undefined) ?? [];
+      list.push(raw);
+      params[opt.key] = list;
+    } else if (opt.kind === "string") {
+      if (opt.values && !opt.values.includes(raw)) {
+        throw new CliError(
+          `Invalid value '${raw}' for ${opt.flag} (expected ${opt.values.join(" | ")})`,
+        );
+      }
+      params[opt.key] = raw;
     } else {
       const values = opt.values ?? [];
       if (!values.includes(raw)) {
@@ -175,6 +214,8 @@ async function defaultTools(): Promise<ToolMap> {
     { alphaSearchTool },
     { hfSearchTool },
     { downloadPaperTool },
+    { fetchPageTool },
+    { searchWebTool },
   ] = await Promise.all([
     import("./tools/academic-search.js"),
     import("./tools/paper-detail.js"),
@@ -183,6 +224,8 @@ async function defaultTools(): Promise<ToolMap> {
     import("./tools/alpha-search.js"),
     import("./tools/hf-search.js"),
     import("./tools/download-paper.js"),
+    import("./tools/fetch-page.js"),
+    import("./tools/search-web.js"),
   ]);
   return {
     search: academicSearchTool,
@@ -192,6 +235,8 @@ async function defaultTools(): Promise<ToolMap> {
     alpha: alphaSearchTool,
     hf: hfSearchTool,
     download: downloadPaperTool,
+    fetch: fetchPageTool,
+    web: searchWebTool,
   };
 }
 
