@@ -9,8 +9,10 @@ export const searchWebTool = {
   name: "search_web",
   label: "Search Web",
   description:
-    "Search the open web through a web search Engine (Exa, which needs EXA_API_KEY, then Tavily, " +
-    "which needs TAVILY_API_KEY, in that order; a failed or empty Engine falls back to the next). " +
+    "Search the open web through web search Engines in order (default: Exa, Tavily, Parallel, " +
+    "TinyFish, SearXNG, Exa MCP — currently registered: " +
+    `${WEB_ENGINE_NAMES.join(", ")}; WEB_SEARCH_ENGINES replaces the order and membership; ` +
+    "DuckDuckGo only when listed; a failed or empty Engine falls back to the next). " +
     "Returns a rendering marked as untrusted web data plus a structured payload naming the " +
     "Engine that answered. Results are web pages, not academic papers — use academic_search for papers.",
   promptSnippet:
