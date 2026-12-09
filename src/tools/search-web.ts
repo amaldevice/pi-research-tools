@@ -1,0 +1,41 @@
+import { Type } from "typebox";
+import { StringEnum } from "@earendil-works/pi-ai";
+import { WEB_ENGINE_NAMES } from "../engines/registry.js";
+import { renderWebSearch } from "../render.js";
+import { searchWeb } from "../web-search.js";
+import { WebSearchPayload } from "../types.js";
+
+export const searchWebTool = {
+  name: "search_web",
+  label: "Search Web",
+  description:
+    "Search the open web through a web search Engine (currently Exa, which needs EXA_API_KEY). " +
+    "Returns a rendering marked as untrusted web data plus a structured payload naming the " +
+    "Engine that answered. Results are web pages, not academic papers — use academic_search for papers.",
+  promptSnippet: "Search the open web (Exa) with an untrusted-data banner and structured payload",
+  outputSchema: WebSearchPayload,
+  parameters: Type.Object({
+    query: Type.String({ description: "Search query" }),
+    numResults: Type.Optional(
+      Type.Number({ description: "Results to return (default 10, maximum 20)" }),
+    ),
+    engine: Type.Optional(
+      StringEnum(["auto", ...WEB_ENGINE_NAMES] as const, {
+        description: "'auto' asks the registered Engines in order; or one named Engine",
+      }),
+    ),
+  }),
+  async execute(
+    _toolCallId: string,
+    params: { query: string; numResults?: number; engine?: string },
+    signal?: AbortSignal,
+  ) {
+    const { payload, isError } = await searchWeb({ ...params, signal });
+    return {
+      content: [{ type: "text" as const, text: renderWebSearch(payload) }],
+      structuredContent: payload,
+      isError,
+      details: {},
+    };
+  },
+};
