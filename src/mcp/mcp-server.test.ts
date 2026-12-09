@@ -757,6 +757,29 @@ describe("pi-research mcp progress/cancel/clamp (#118)", () => {
     expect(parsedLines(raw).filter((m) => m.id === 10)).toEqual([]);
   }, 60000);
 
+  it("raw: cancelling a queued call (#119 semaphore) never runs it and releases the queue", async () => {
+    const raw = await startRaw(200, { resultUrl: "http://127.0.0.1:9/page", delayMs: 6_000 });
+    await initialize(raw);
+    for (const id of [10, 11, 12]) {
+      raw.send({
+        jsonrpc: "2.0",
+        id,
+        method: "tools/call",
+        params: { name: "deep_research", arguments: { query: "widget cache" } },
+      });
+    }
+    await new Promise((r) => setTimeout(r, 400));
+    // 10/11 hold the two slots; 12 is queued. Cancel the queued one, then free the slots.
+    raw.send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 12 } });
+    raw.send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 10 } });
+    raw.send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 11 } });
+    raw.send({ jsonrpc: "2.0", id: 13, method: "ping", params: {} });
+    await waitForLine(raw, (m) => m.id === 13, 15_000);
+    await new Promise((r) => setTimeout(r, 2_000));
+    expect(parsedLines(raw).filter((m) => m.id === 12)).toEqual([]);
+    expect(parsedLines(raw).filter((m) => m.id === 10 || m.id === 11)).toEqual([]);
+  }, 60000);
+
   it("raw clamp=2 bounds a slow standard call; invalid env notes and defaults", async () => {
     const raw = await startRaw(200, {
       resultUrl: "http://127.0.0.1:9/page",

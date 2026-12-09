@@ -11,7 +11,7 @@
 
 ## Consequences
 
-- Targets: idle RSS at most 64 MiB before first use, at most 160 MiB after one page fetch and one `deep_research`, first `tools/list` within 150 ms, idle CPU at most 0.5% over 60 seconds. A test fails if the CLI bundle statically imports `defuddle`, `linkedom`, `turndown` or `unpdf`, a CI smoke test asserts idle RSS at most 96 MiB, and the release checklist runs the full measurement. The numbers come from a Node 24 measurement. If the real bundle misses one, change the target in the docs before the test.
+- Targets: idle RSS at most 64 MiB before first use, at most 180 MiB after one page fetch and one `deep_research` (raised from 160 MiB in #119: the real bundle measured 169–170 MiB on Node 24 after the #112/#113 `deep_research` work landed), first `tools/list` within 150 ms, idle CPU at most 0.5% over 60 seconds. A test fails if the CLI bundle statically imports `defuddle`, `linkedom`, `turndown` or `unpdf`, a CI smoke test asserts idle RSS at most 96 MiB, and the release checklist runs the full measurement. The numbers come from a Node 24 measurement. If the real bundle misses one, change the target in the docs before the test.
 - The page cache purges on access and insert, never on a timer, so an idle server has no wake-ups.
 - The official SDK is an exact-pinned `devDependency` only. Contract tests drive the spawned server with the v1 client (legacy era) and the v2 client (modern era), so drift in the protocol shows up before a release.
 - A hand-rolled loop must keep up with the protocol. The roadmap plans a redesign of the `tools/call` result and tasks for long calls. If supporting them needs more than about 100 extra lines, swap in SDK v2 behind the same interface and accept its memory cost.

@@ -190,7 +190,7 @@ export class McpProtocol {
    * A request on a modern-pinned connection must carry the _meta envelope;
    * missing fields are -32602 and an unknown version is -32022.
    */
-  async handle(message: unknown): Promise<JsonRpcResponse[]> {
+  async handle(message: unknown, signal?: AbortSignal): Promise<JsonRpcResponse[]> {
     if (!isRecord(message) || message.jsonrpc !== "2.0" || typeof message.method !== "string") {
       const id = isRecord(message) && "id" in message ? (message.id as JsonRpcId) : null;
       return [this.error(id, INVALID_REQUEST, "Invalid Request")];
@@ -271,7 +271,7 @@ export class McpProtocol {
           }),
         ];
       case "tools/call": {
-        const response = await this.callTool(id, params);
+        const response = await this.callTool(id, params, signal);
         return response ? [response] : [];
       }
       default:
@@ -291,6 +291,7 @@ export class McpProtocol {
   private async callTool(
     id: JsonRpcId,
     params: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<JsonRpcResponse | null> {
     const name = params.name;
     if (typeof name !== "string" || name.length === 0) {
@@ -314,7 +315,23 @@ export class McpProtocol {
       cancelled: false,
       settled: false,
     };
+    // The transport signal (#119 queue/shutdown) feeds the same per-request
+    // controller as notifications/cancelled (#118): either abort cancels the
+    // call and suppresses its response.
+    const onExternalAbort = () => {
+      entry.cancelled = true;
+      entry.controller.abort();
+    };
+    if (signal) {
+      if (signal.aborted) onExternalAbort();
+      else signal.addEventListener("abort", onExternalAbort, { once: true });
+    }
     this.inFlight.set(String(id), entry);
+    if (entry.cancelled) {
+      entry.settled = true;
+      this.inFlight.delete(String(id));
+      return null;
+    }
     const progressToken = progressTokenOf(params);
     let sequence = 0;
     const onUpdate: McpToolOnUpdate | undefined =
@@ -338,6 +355,7 @@ export class McpProtocol {
       outcome = { text: messageOf(error), isError: true };
     } finally {
       entry.settled = true;
+      signal?.removeEventListener("abort", onExternalAbort);
       if (this.inFlight.get(String(id)) === entry) this.inFlight.delete(String(id));
     }
     // Cancelled (#118): no response for this request, whatever execute did.
