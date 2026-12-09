@@ -238,6 +238,21 @@ describe("subcommand parsing", () => {
     expect(out.stdout).toBe("rendered text\n");
   });
 
+  it("deep parses repeatable --queries and --depth", async () => {
+    const deep = fakeTool();
+    const out = await runCli(
+      ["deep", "widget cache", "--depth", "deep", "--queries", "alpha", "--queries", "bravo"],
+      toolsWith({ deep }),
+    );
+
+    expect(out.exitCode).toBe(0);
+    expect(captured(deep)).toEqual({
+      query: "widget cache",
+      depth: "deep",
+      queries: ["alpha", "bravo"],
+    });
+  });
+
   it("deep --json prints the Digest payload", async () => {
     const deep = fakeTool({ structuredContent: { query: "q", passages: [] } });
     const out = await runCli(["deep", "q", "--json"], toolsWith({ deep }));

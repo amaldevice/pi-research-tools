@@ -60,6 +60,7 @@ const MODES = ["semantic", "keyword", "agentic", "both", "all"] as const;
 const TYPES = ["model", "dataset", "space", "all"] as const;
 const WEB_ENGINES = ["auto", ...WEB_ENGINE_NAMES] as const;
 const RECENCIES = ["day", "week", "month", "year"] as const;
+const DEPTHS = ["quick", "standard", "deep"] as const;
 
 type OptDef = {
   flag: string;
@@ -121,6 +122,8 @@ const SPECS = {
   deep: {
     arg: { name: "query", key: "query" },
     options: [
+      { flag: "--depth", key: "depth", kind: "string", values: DEPTHS },
+      { flag: "--queries", key: "queries", kind: "repeatable-string" },
       { flag: "--max-chars", key: "maxChars", kind: "number" },
       { flag: "--domain", key: "domains", kind: "repeatable-string" },
       { flag: "--exclude-domain", key: "excludeDomains", kind: "repeatable-string" },
@@ -143,7 +146,7 @@ Usage:
   pi-research download <paperId>
   pi-research fetch <url> [--max-chars N] [--browser]
   pi-research web <query> [--engine auto|${WEB_ENGINE_NAMES.join("|")}] [--num-results N] [--domain D]... [--exclude-domain D]... [--recency day|week|month|year]
-  pi-research deep <query> [--max-chars N] [--domain D]... [--exclude-domain D]... [--recency day|week|month|year]
+  pi-research deep <query> [--depth quick|standard|deep] [--queries Q]... [--max-chars N] [--domain D]... [--exclude-domain D]... [--recency day|week|month|year]
   pi-research mcp                Start the stdio MCP server (search_web only for now)
 
 Global flags:
