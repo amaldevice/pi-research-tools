@@ -15,7 +15,7 @@ await build({
   alias: { "@earendil-works/pi-ai": shim },
   // ADR 0005: runtime fetch deps stay external so dist/cli.mjs stays small
   // and resolves them from the package's own node_modules at run time.
-  external: ["defuddle", "defuddle/*", "linkedom", "turndown"],
+  external: ["defuddle", "defuddle/*", "linkedom", "turndown", "unpdf"],
   banner: { js: "#!/usr/bin/env node" },
   logLevel: "info",
 });

@@ -58,11 +58,12 @@ const DIRECTIONS = ["backward", "forward", "both"] as const;
 const MODES = ["semantic", "keyword", "agentic", "both", "all"] as const;
 const TYPES = ["model", "dataset", "space", "all"] as const;
 const WEB_ENGINES = ["auto", ...WEB_ENGINE_NAMES] as const;
+const RECENCIES = ["day", "week", "month", "year"] as const;
 
 type OptDef = {
   flag: string;
   key: string;
-  kind: "number" | "enum";
+  kind: "number" | "enum" | "string" | "repeatable-string";
   values?: readonly string[];
   required?: boolean;
 };
@@ -105,7 +106,13 @@ const SPECS = {
   },
   web: {
     arg: { name: "query", key: "query" },
-    options: [{ flag: "--engine", key: "engine", kind: "enum", values: WEB_ENGINES }, NUM_RESULTS],
+    options: [
+      { flag: "--engine", key: "engine", kind: "enum", values: WEB_ENGINES },
+      NUM_RESULTS,
+      { flag: "--domain", key: "domains", kind: "repeatable-string" },
+      { flag: "--exclude-domain", key: "excludeDomains", kind: "repeatable-string" },
+      { flag: "--recency", key: "recency", kind: "string", values: RECENCIES },
+    ],
   },
 } satisfies Record<string, CmdSpec>;
 
@@ -122,7 +129,7 @@ Usage:
   pi-research hf <query> [--type model|dataset|space|all] [--num-results N]
   pi-research download <paperId>
   pi-research fetch <url> [--max-chars N]
-  pi-research web <query> [--engine auto|${WEB_ENGINE_NAMES.join("|")}] [--num-results N]
+  pi-research web <query> [--engine auto|${WEB_ENGINE_NAMES.join("|")}] [--num-results N] [--domain D]... [--exclude-domain D]... [--recency day|week|month|year]
 
 Global flags:
   --json        Print the structured payload as pretty JSON instead of the rendering
@@ -157,6 +164,17 @@ function parseArgs(command: Command, spec: CmdSpec, tokens: string[]): Record<st
         throw new CliError(`Flag ${opt.flag} requires a positive integer, got '${raw}'`);
       }
       params[opt.key] = n;
+    } else if (opt.kind === "repeatable-string") {
+      const list = (params[opt.key] as string[] | undefined) ?? [];
+      list.push(raw);
+      params[opt.key] = list;
+    } else if (opt.kind === "string") {
+      if (opt.values && !opt.values.includes(raw)) {
+        throw new CliError(
+          `Invalid value '${raw}' for ${opt.flag} (expected ${opt.values.join(" | ")})`,
+        );
+      }
+      params[opt.key] = raw;
     } else {
       const values = opt.values ?? [];
       if (!values.includes(raw)) {

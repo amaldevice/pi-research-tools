@@ -91,6 +91,7 @@
   "dependencies": {
     "defuddle": "0.19.13",
     "linkedom": "0.18.15",
-    "turndown": "7.2.5"
+    "turndown": "7.2.5",
+    "unpdf": "3.0.0"
   }
 }

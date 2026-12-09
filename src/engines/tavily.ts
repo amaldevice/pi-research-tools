@@ -1,6 +1,11 @@
 import { clean } from "../text.js";
 import type { EngineErrorKind, WebResult } from "../types.js";
-import { EngineFailure, parseRetryAfterMs, type EngineSearchRequest, type WebEngine } from "./exa.js";
+import {
+  EngineFailure,
+  parseRetryAfterMs,
+  type EngineSearchRequest,
+  type WebEngine,
+} from "./exa.js";
 
 const SNIPPET_MAX_CHARS = 600;
 
@@ -54,6 +59,9 @@ async function tavilySearch(request: EngineSearchRequest): Promise<WebResult[]> 
         query: request.query,
         max_results: request.numResults,
         include_published_date: true,
+        ...(request.domains?.length ? { include_domains: request.domains } : {}),
+        ...(request.excludeDomains?.length ? { exclude_domains: request.excludeDomains } : {}),
+        ...(request.recency ? { time_range: request.recency } : {}),
       }),
       signal: request.signal,
     });
@@ -109,5 +117,6 @@ async function tavilySearch(request: EngineSearchRequest): Promise<WebResult[]> 
 export const tavilyEngine: WebEngine = {
   name: "tavily",
   envVar: "TAVILY_API_KEY",
+  filters: { domains: "native", recency: "native" },
   search: tavilySearch,
 };

@@ -149,6 +149,44 @@ describe("subcommand parsing", () => {
     expect(captured(web)).toEqual({ query: "open web", engine: "exa", numResults: 3 });
   });
 
+  it("web parses repeatable --domain/--exclude-domain and --recency", async () => {
+    const web = fakeTool();
+    const out = await runCli(
+      [
+        "web",
+        "open web",
+        "--domain",
+        "example.com",
+        "--domain",
+        "https://www.Sub.Example.org/path",
+        "--exclude-domain",
+        "bad.example.com",
+        "--recency",
+        "week",
+      ],
+      toolsWith({ web }),
+    );
+
+    expect(out.exitCode).toBe(0);
+    expect(captured(web)).toEqual({
+      query: "open web",
+      domains: ["example.com", "https://www.Sub.Example.org/path"],
+      excludeDomains: ["bad.example.com"],
+      recency: "week",
+    });
+  });
+
+  it.each([
+    [["web", "q", "--recency", "bogus"]],
+    [["web", "q", "--domain"]],
+    [["web", "q", "--exclude-domain"]],
+  ])("web filter usage error %j -> exit 2", async (argv) => {
+    const web = fakeTool();
+    const out = await runCli(argv, toolsWith({ web }));
+    expect(out.exitCode).toBe(2);
+    expect(web.execute).not.toHaveBeenCalled();
+  });
+
   it("web --json prints the payload and a tool error exits 1", async () => {
     const web = fakeTool({ structuredContent: { engine: "exa", results: [] } });
     const ok = await runCli(["web", "q", "--json"], toolsWith({ web }));
