@@ -6,11 +6,17 @@
  * read-only-style annotations, Rendering-only output, and a hard
  * 32,000-character cap on every result text (ADR 0009).
  */
-import { McpProtocol, parseLine, type JsonRpcResponse, type McpToolDef } from "./protocol.js";
+import {
+  McpProtocol,
+  parseLine,
+  type JsonRpcResponse,
+  type McpNotificationSink,
+  type McpToolDef,
+} from "./protocol.js";
 import { CORE_TOOL_NAMES } from "./tool-selection.js";
 import { searchWebTool } from "../tools/search-web.js";
 import { fetchPageTool, createFetchPageTool } from "../tools/fetch-page.js";
-import { deepResearchTool, createDeepResearchTool } from "../tools/deep-research.js";
+import { createDeepResearchTool } from "../tools/deep-research.js";
 import { academicSearchTool } from "../tools/academic-search.js";
 import { paperDetailTool } from "../tools/paper-detail.js";
 import { downloadPaperTool } from "../tools/download-paper.js";
@@ -23,6 +29,28 @@ const SERVER_INFO = { name: "pi-research", version: "0.2.0" };
 
 /** ADR 0009: no MCP result exceeds 32,000 characters. */
 export const MCP_RESULT_MAX_CHARS = 32_000;
+
+/** ADR 0009 default wall-clock clamp for MCP calls, in ms. */
+export const MCP_DEFAULT_MAX_MS = 55_000;
+
+/**
+ * Reads PI_RESEARCH_MCP_MAX_SECONDS for one call (#118). Unset → 55s; a
+ * positive integer overrides (a larger value restores the real deep clock);
+ * anything else falls back to 55s with a stderr note.
+ */
+export function resolveMcpMaxMs(
+  env: Record<string, string | undefined> = process.env,
+  onInvalid: (message: string) => void = (m) => process.stderr.write(`${m}\n`),
+): number {
+  const raw = env.PI_RESEARCH_MCP_MAX_SECONDS;
+  if (raw === undefined || raw.trim() === "") return MCP_DEFAULT_MAX_MS;
+  const seconds = Number(raw.trim());
+  if (Number.isInteger(seconds) && seconds > 0) return seconds * 1000;
+  onInvalid(
+    `pi-research mcp: ignoring invalid PI_RESEARCH_MCP_MAX_SECONDS=${JSON.stringify(raw)}; using the 55s default`,
+  );
+  return MCP_DEFAULT_MAX_MS;
+}
 const TRUNCATION_MARKER = "\n[truncated to fit the MCP result cap]";
 
 function capResultText(text: string): string {
@@ -44,6 +72,7 @@ interface AdaptableTool {
     id: string,
     params: never,
     signal?: AbortSignal,
+    onUpdate?: (update: { content: Array<{ text: string }> }) => void,
   ): Promise<{ content: Array<{ text: string }>; isError?: boolean }>;
 }
 
@@ -71,9 +100,9 @@ function adaptTool(
     description,
     inputSchema: opts.inputSchema ?? (tool.parameters as Record<string, unknown>),
     annotations,
-    async execute(id, params, signal) {
+    async execute(id, params, signal, onUpdate) {
       const effective = opts.transformParams ? opts.transformParams(params) : params;
-      const result = await tool.execute(id, effective as never, signal);
+      const result = await tool.execute(id, effective as never, signal, onUpdate as never);
       return {
         text: capResultText(result.content[0]?.text ?? ""),
         isError: result.isError ?? false,
@@ -119,7 +148,11 @@ export function createMcpTools(
   deps: McpToolDeps = {},
 ): McpToolDef[] {
   const fetchPage = deps.fetchPageTool ?? fetchPageTool;
-  const deepResearch = deps.deepResearchTool ?? deepResearchTool;
+  // Default deep_research carries the per-call 55s clamp (read from env on
+  // every call, #118); injected tools (tests) keep their own deps untouched.
+  const deepResearch =
+    deps.deepResearchTool ??
+    createDeepResearchTool({ maxWallMs: () => resolveMcpMaxMs(process.env) });
   const byName: Record<string, McpToolDef> = {
     search_web: adaptTool(
       searchWebTool as unknown as AdaptableTool,
@@ -137,7 +170,7 @@ export function createMcpTools(
     ),
     deep_research: adaptTool(
       deepResearch as unknown as AdaptableTool,
-      "Research a question across web search and page reading; returns a bounded Digest of ranked Passages grouped under numbered sources. Untrusted web data; see maxChars.",
+      "Research a question across web search and page reading; returns a bounded Digest of ranked Passages grouped under numbered sources. Untrusted web data; the server caps time (default 55s) to fit client timeouts.",
       READ_ONLY_ANNOTATIONS,
     ),
     academic_search: adaptTool(
@@ -187,8 +220,9 @@ export function createMcpTools(
 export function createMcpProtocol(
   names: readonly string[] = CORE_TOOL_NAMES,
   deps: McpToolDeps = {},
+  opts: { onNotification?: McpNotificationSink } = {},
 ): McpProtocol {
-  return new McpProtocol(createMcpTools(names, deps), SERVER_INFO);
+  return new McpProtocol(createMcpTools(names, deps), SERVER_INFO, opts);
 }
 
 /** ADR 0008: a single input line over 1 MiB is rejected and discarded. */
@@ -226,7 +260,12 @@ export async function runMcpStdio(
   protocol: McpProtocol = createMcpProtocol(),
 ): Promise<void> {
   let shuttingDown = false;
+  // Progress notifications are written to stdout as they happen (#118).
+  protocol.setNotificationSink((message) => {
+    if (!shuttingDown) output.write(`${JSON.stringify(message)}\n`);
+  });
   const controllers = new Set<AbortController>();
+  const callControllers = new Map<string, AbortController>();
   const pending = new Set<Promise<void>>();
 
   const writeResponses = (responses: JsonRpcResponse[]): void => {
@@ -274,6 +313,11 @@ export async function runMcpStdio(
   const dispatchCall = (message: unknown): void => {
     const controller = new AbortController();
     controllers.add(controller);
+    const callId =
+      isRecord(message) && (typeof message.id === "string" || typeof message.id === "number")
+        ? String(message.id)
+        : undefined;
+    if (callId !== undefined) callControllers.set(callId, controller);
     track(
       (async () => {
         await acquire();
@@ -284,6 +328,8 @@ export async function runMcpStdio(
         } catch {
           // Aborted/failed calls settle silently during shutdown.
         } finally {
+          if (callId !== undefined && callControllers.get(callId) === controller)
+            callControllers.delete(callId);
           release();
           controllers.delete(controller);
         }
@@ -301,6 +347,15 @@ export async function runMcpStdio(
     if (isRecord(message) && message.method === "tools/call" && "id" in message) {
       dispatchCall(message);
     } else {
+      // A cancelled queued call never reaches the protocol (#118/#119): abort
+      // its transport controller so the semaphore slot skips it entirely. A
+      // running call is also linked to that signal in the protocol.
+      if (isRecord(message) && message.method === "notifications/cancelled") {
+        const params = isRecord(message.params) ? message.params : {};
+        const requestId = params.requestId;
+        if (typeof requestId === "string" || typeof requestId === "number")
+          callControllers.get(String(requestId))?.abort();
+      }
       dispatchNow(message);
     }
   };

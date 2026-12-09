@@ -11,6 +11,12 @@ export interface McpToolResult {
   isError: boolean;
 }
 
+/** One progress update from a tool execute (deep_research phase lines, #113). */
+export interface McpToolUpdate {
+  content: Array<{ text: string }>;
+}
+export type McpToolOnUpdate = (update: McpToolUpdate) => void;
+
 export interface McpToolDef {
   name: string;
   description: string;
@@ -21,7 +27,16 @@ export interface McpToolDef {
     id: string,
     params: Record<string, unknown>,
     signal?: AbortSignal,
+    onUpdate?: McpToolOnUpdate,
   ): Promise<McpToolResult>;
+}
+
+export type McpNotificationSink = (message: Record<string, unknown>) => void;
+
+interface InFlightCall {
+  controller: AbortController;
+  cancelled: boolean;
+  settled: boolean;
 }
 
 export type JsonRpcId = string | number | null;
@@ -119,14 +134,37 @@ export function validateAgainstSchema(
   return null;
 }
 
+/**
+ * The progress token for a tools/call, in either era's location (#118):
+ * legacy `params._meta.progressToken` and the modern namespaced
+ * `params._meta["io.modelcontextprotocol/progressToken"]`.
+ */
+export function progressTokenOf(params: Record<string, unknown>): string | number | undefined {
+  const meta = isRecord(params._meta) ? params._meta : undefined;
+  const token = meta?.progressToken ?? meta?.["io.modelcontextprotocol/progressToken"];
+  return typeof token === "string" || typeof token === "number" ? token : undefined;
+}
+
 export class McpProtocol {
   private era: Era = "unpinned";
   private readonly tools: McpToolDef[];
   private readonly serverInfo: { name: string; version: string };
+  private sink: McpNotificationSink | undefined;
+  private readonly inFlight = new Map<string, InFlightCall>();
 
-  constructor(tools: McpToolDef[], serverInfo: { name: string; version: string }) {
+  constructor(
+    tools: McpToolDef[],
+    serverInfo: { name: string; version: string },
+    opts: { onNotification?: McpNotificationSink } = {},
+  ) {
     this.tools = tools;
     this.serverInfo = serverInfo;
+    this.sink = opts.onNotification;
+  }
+
+  /** Transport-level sink for server notifications (progress) emitted mid-call. */
+  setNotificationSink(sink: McpNotificationSink | undefined): void {
+    this.sink = sink;
   }
 
   private result(id: JsonRpcId, result: Record<string, unknown>): JsonRpcResponse {
@@ -166,6 +204,17 @@ export class McpProtocol {
 
     if (isNotification) {
       if (method === "notifications/initialized" && this.era === "unpinned") this.era = "legacy";
+      if (method === "notifications/cancelled") {
+        const metaReq = isRecord(params._meta) ? params._meta.requestId : undefined;
+        const requestId = params.requestId ?? metaReq;
+        if (typeof requestId === "string" || typeof requestId === "number") {
+          const entry = this.inFlight.get(String(requestId));
+          if (entry && !entry.settled) {
+            entry.cancelled = true;
+            entry.controller.abort();
+          }
+        }
+      }
       return [];
     }
 
@@ -221,8 +270,10 @@ export class McpProtocol {
             ...(isModern ? { ttlMs: 0, cacheScope: "private" } : {}),
           }),
         ];
-      case "tools/call":
-        return [await this.callTool(id, params, signal)];
+      case "tools/call": {
+        const response = await this.callTool(id, params, signal);
+        return response ? [response] : [];
+      }
       default:
         return [this.error(id, METHOD_NOT_FOUND, "Method not found")];
     }
@@ -241,7 +292,7 @@ export class McpProtocol {
     id: JsonRpcId,
     params: Record<string, unknown>,
     signal?: AbortSignal,
-  ): Promise<JsonRpcResponse> {
+  ): Promise<JsonRpcResponse | null> {
     const name = params.name;
     if (typeof name !== "string" || name.length === 0) {
       return this.error(id, INVALID_PARAMS, "tools/call requires a tool name");
@@ -259,12 +310,56 @@ export class McpProtocol {
         `Invalid arguments for tool ${name}: ${validationError}`,
       );
 
+    const entry: InFlightCall = {
+      controller: new AbortController(),
+      cancelled: false,
+      settled: false,
+    };
+    // The transport signal (#119 queue/shutdown) feeds the same per-request
+    // controller as notifications/cancelled (#118): either abort cancels the
+    // call and suppresses its response.
+    const onExternalAbort = () => {
+      entry.cancelled = true;
+      entry.controller.abort();
+    };
+    if (signal) {
+      if (signal.aborted) onExternalAbort();
+      else signal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+    this.inFlight.set(String(id), entry);
+    if (entry.cancelled) {
+      entry.settled = true;
+      this.inFlight.delete(String(id));
+      return null;
+    }
+    const progressToken = progressTokenOf(params);
+    let sequence = 0;
+    const onUpdate: McpToolOnUpdate | undefined =
+      progressToken === undefined
+        ? undefined
+        : (update) => {
+            if (entry.settled || entry.cancelled || entry.controller.signal.aborted) return;
+            const message = update.content.map((c) => c.text).join("\n");
+            sequence += 1;
+            this.sink?.({
+              jsonrpc: "2.0",
+              method: "notifications/progress",
+              params: { progressToken, progress: sequence, message },
+            });
+          };
+
     let outcome: McpToolResult;
     try {
-      outcome = await tool.execute(String(id), args, signal);
+      outcome = await tool.execute(String(id), args, entry.controller.signal, onUpdate);
     } catch (error) {
       outcome = { text: messageOf(error), isError: true };
+    } finally {
+      entry.settled = true;
+      signal?.removeEventListener("abort", onExternalAbort);
+      if (this.inFlight.get(String(id)) === entry) this.inFlight.delete(String(id));
     }
+    // Cancelled (#118): no response for this request, whatever execute did.
+    if (entry.cancelled) return null;
     return this.result(id, {
       content: [{ type: "text", text: outcome.text }],
       isError: outcome.isError,

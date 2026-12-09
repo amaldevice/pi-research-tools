@@ -245,6 +245,13 @@ export interface DeepResearchDeps {
    * global `setTimeout`, so `vi.useFakeTimers()` drives both in tests.
    */
   now?: () => number;
+  /**
+   * Per-call wall-clock cap in ms (MCP 55s clamp, #118): the depth clock is
+   * shrunk to `min(depthClockMs, cap)` so the deadline still yields a partial
+   * Digest instead of an abort. Read on every execute; unset/invalid = no cap
+   * (the pi surface keeps the real depth clocks).
+   */
+  maxWallMs?: () => number | undefined;
 }
 
 /** The host's abort reason (an `AbortError`) for a signal, or a fresh one. */
@@ -788,7 +795,11 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
       // the wall clock, no new reads start after 85%, and at 100% in-flight
       // reads abort and the Digest returns with what was gathered. Ranking
       // after that runs on already-read pages only, with no extension.
-      const clockMs = depthCfg.wallClockMs;
+      const capMs = deps.maxWallMs?.();
+      const clockMs =
+        typeof capMs === "number" && Number.isFinite(capMs) && capMs > 0
+          ? Math.min(depthCfg.wallClockMs, capMs)
+          : depthCfg.wallClockMs;
       const searchPhaseEndMs = clockMs * 0.35;
       const readPhaseEndMs = clockMs * 0.85;
       const emitProgress = (text: string) => {
