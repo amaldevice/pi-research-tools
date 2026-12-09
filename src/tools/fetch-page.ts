@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import { fail } from "../errors.js";
-import { fetchViaBrowser } from "../fetch/browser.js";
+import { fetchViaBrowser, isBrowserAvailable, type HostResolver } from "../fetch/browser.js";
 import { extractHtmlToMarkdown } from "../fetch/html-markdown.js";
 import {
   HttpStatusError,
@@ -26,6 +26,14 @@ export interface FetchPageDeps {
   maxBytes?: number;
   /** Browser wall-clock budget in ms; defaults to the spec's 45s clock. */
   browserTimeoutMs?: number;
+  /** Host resolver for the browser strategy's resolves-to-public check (tests inject it). */
+  resolveHost?: HostResolver;
+  /**
+   * Availability probe for the thin/blocked `browser: true` suggestion.
+   * Defaults to the cached `--version` probe shared with the browser
+   * strategy (never launches Chrome).
+   */
+  browserAvailable?: () => Promise<boolean>;
 }
 
 function effectiveMaxChars(value: number | undefined): number {
@@ -97,7 +105,9 @@ function isCloudflareChallenge(error: HttpStatusError): boolean {
   return /challenge/i.test(headerValue(error.headers, "cf-mitigated"));
 }
 
-function renderPayload(payload: FetchPagePayloadType) {
+export const BROWSER_SUGGESTION = "Retry with browser: true to render it in a headless browser.";
+
+function renderPayload(payload: FetchPagePayloadType, suggestBrowser = false) {
   const lines = [UNTRUSTED_BANNER];
   if (payload.title) lines.push(`Title: ${payload.title}`);
   lines.push(`URL: ${payload.finalUrl}`);
@@ -105,13 +115,14 @@ function renderPayload(payload: FetchPagePayloadType) {
     lines.push(`Truncated: ${payload.content.length} of ${payload.totalChars} characters`);
   }
   if (
+    suggestBrowser &&
     payload.strategy === "http" &&
     payload.thin &&
     (payload.contentType === "text/html" || payload.contentType === "application/xhtml+xml")
   ) {
     lines.push(
       "Rendering: little text was extracted; this page may need JavaScript to render properly. " +
-        "Retry with browser: true to render it in a headless browser.",
+        BROWSER_SUGGESTION,
     );
   }
   lines.push("", payload.content);
@@ -152,11 +163,23 @@ export function createFetchPageTool(deps: FetchPageDeps = {}) {
       params: { url: string; maxChars?: number; browser?: boolean },
       signal?: AbortSignal,
     ) {
+      // Cheap, cached availability (one `--version` spawn per process at
+      // most, never a Chrome launch); only probed when a suggestion is due.
+      const browserIsAvailable = async (): Promise<boolean> => {
+        try {
+          return deps.browserAvailable
+            ? await deps.browserAvailable()
+            : await isBrowserAvailable({ signal });
+        } catch {
+          return false;
+        }
+      };
       try {
         const maxChars = effectiveMaxChars(params.maxChars);
         if (params.browser) {
           const rendered = await fetchViaBrowser(params.url, {
             isBlockedAddress: deps.isBlockedAddress,
+            resolveHost: deps.resolveHost,
             timeoutMs: deps.browserTimeoutMs,
             signal,
           });
@@ -208,12 +231,18 @@ export function createFetchPageTool(deps: FetchPageDeps = {}) {
           provenance: "untrusted_web_data",
         };
 
-        return renderPayload(payload);
+        const suggestBrowser =
+          payload.thin &&
+          (payload.contentType === "text/html" ||
+            payload.contentType === "application/xhtml+xml") &&
+          (await browserIsAvailable());
+        return renderPayload(payload, suggestBrowser);
       } catch (error) {
         if (error instanceof HttpStatusError) {
           if (isCloudflareChallenge(error)) {
+            const suggestion = (await browserIsAvailable()) ? ` ${BROWSER_SUGGESTION}` : "";
             return fail(
-              `Error: blocked by a Cloudflare challenge (HTTP ${error.status}) for ${params.url}`,
+              `Error: blocked by a Cloudflare challenge (HTTP ${error.status}) for ${params.url}.${suggestion}`,
             );
           }
           return fail(`Error: HTTP ${error.status} for ${params.url}`);

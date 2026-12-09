@@ -184,8 +184,14 @@ afterAll(async () => {
 });
 
 /** Tool with the address check replaced so loopback test servers are allowed. */
-function testTool(opts: { timeoutMs?: number } = {}) {
-  return createFetchPageTool({ isBlockedAddress: () => false, timeoutMs: opts.timeoutMs });
+function testTool(opts: { timeoutMs?: number; browserAvailable?: boolean } = {}) {
+  return createFetchPageTool({
+    isBlockedAddress: () => false,
+    timeoutMs: opts.timeoutMs,
+    // Injected availability seam: default true so the thin Rendering note
+    // appears without probing a real binary in these HTTP tests.
+    browserAvailable: async () => opts.browserAvailable ?? true,
+  });
 }
 
 type Result = Awaited<ReturnType<typeof fetchPageTool.execute>>;
@@ -315,6 +321,16 @@ describe("fetch_page HTML extraction", () => {
     expect(payload.totalChars).toBeLessThan(200);
     const rendered = textOf(result);
     expect(rendered).toMatch(/Rendering:.*little text.*JavaScript/i);
+    expect(rendered).toContain("browser: true");
+  });
+
+  it("omits the browser suggestion for a thin page when the strategy is unavailable", async () => {
+    const result = await testTool({ browserAvailable: false }).execute("t", {
+      url: `${base}/html-thin`,
+    });
+    expect(result.isError).toBeFalsy();
+    expect(payloadOf(result).thin).toBe(true);
+    expect(textOf(result)).not.toContain("browser: true");
   });
 });
 
@@ -457,10 +473,22 @@ describe("fetch_page caps, errors and timing", () => {
       expect(result.isError).toBe(true);
       expect(textOf(result)).toMatch(/blocked/i);
       expect(textOf(result)).toContain(status);
+      // Strategy available (injected): the error rendering suggests browser:true.
+      expect(textOf(result)).toContain("browser: true");
     }
     const plain = await tool.execute("t", { url: `${base}/plain403` });
     expect(textOf(plain)).toContain("403");
     expect(textOf(plain)).not.toMatch(/blocked/i);
+    expect(textOf(plain)).not.toContain("browser: true");
+  });
+
+  it("blocked Cloudflare error omits the browser suggestion when unavailable", async () => {
+    const result = await testTool({ browserAvailable: false }).execute("t", {
+      url: `${base}/cloudflare`,
+    });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toMatch(/blocked/i);
+    expect(textOf(result)).not.toContain("browser: true");
   });
 
   it("one wall clock covers the body read (timeoutMs injected for the test)", async () => {

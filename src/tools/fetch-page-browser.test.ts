@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runCli, type ToolMap } from "../cli.js";
-import { createFetchPageTool } from "./fetch-page.js";
+import { isBrowserAvailable } from "../fetch/browser.js";
+import { createFetchPageTool, type FetchPageDeps } from "./fetch-page.js";
 
 // ---------------------------------------------------------------------------
 // Fake agent-browser executable. Prints recorded `batch --json` output shaped
@@ -60,12 +61,40 @@ if (args.includes("batch")) {
     ]));
     process.exit(1);
   }
+  const openErrors = {
+    "/blocked-domain": "Domain 'example.org' is not in the allowed domains list",
+    "/unsafe-port": "Navigation failed: net::ERR_UNSAFE_PORT",
+    "/open-timeout": "Failed to read: Resource temporarily unavailable (os error 35) (the command reached the daemon but no response came back; it may or may not have run, so it was not retried)",
+    "/cloudflare": "Navigation failed: net::ERR_BLOCKED_BY_RESPONSE with Cloudflare challenge (HTTP 403)",
+  };
+  for (const [path, error] of Object.entries(openErrors)) {
+    if (url.includes(path)) {
+      console.log(JSON.stringify([
+        { command: ["open", url], error, result: null, success: false },
+        { command: ["wait", "--load", "networkidle"], error: null, result: {}, success: true },
+        { command: ["read"], error: null, result: { content: ${JSON.stringify(LONG_BROWSER_TEXT)}, contentType: "text/html", finalUrl: url, source: "active-tab-html", truncated: false, url }, success: true },
+      ]));
+      process.exit(1);
+    }
+  }
+  if (url.includes("/read-timeout")) {
+    console.log(JSON.stringify([
+      { command: ["open", url], error: null, result: { targetId: "T1", title, url }, success: true },
+      { command: ["wait", "--load", "networkidle"], error: null, result: {}, success: true },
+      { command: ["read"], error: "Read request failed: operation timed out", result: null, success: false },
+    ]));
+    process.exit(1);
+  }
+  let readFinalUrl = url;
+  if (url.includes("/redirects-internal")) readFinalUrl = "http://127.0.0.1:9/secret";
+  if (url.includes("/redirects-private-host")) readFinalUrl = "https://internal.example/secret";
+  if (url.includes("/redirects-public")) readFinalUrl = "https://example.org/final";
   const waitFailed = url.includes("/networkidle-fails");
   const content = url.includes("/thin") ? "hi" : ${JSON.stringify(LONG_BROWSER_TEXT)};
   console.log(JSON.stringify([
     { command: ["open", url], error: null, result: { targetId: "T1", title, url }, success: true },
     { command: ["wait", "--load", "networkidle"], error: waitFailed ? "Timed out waiting for networkidle" : null, result: waitFailed ? null : {}, success: !waitFailed },
-    { command: ["read"], error: null, result: { content, contentType: "text/html", finalUrl: url, source: "active-tab-html", truncated: false, url }, success: true },
+    { command: ["read"], error: null, result: { content, contentType: "text/html", finalUrl: readFinalUrl, source: "active-tab-html", truncated: false, url: readFinalUrl }, success: true },
   ]));
   process.exit(waitFailed ? 1 : 0);
 }
@@ -94,6 +123,22 @@ type LogLine = {
   cwd: string;
   env: Record<string, string | null>;
 };
+
+const PUBLIC_IP = "93.184.215.14";
+
+/** Offline resolver seam: public names resolve publicly, internal.example privately. */
+async function fakeResolve(hostname: string): Promise<string[]> {
+  if (hostname === "internal.example") return ["10.0.0.5"];
+  return [PUBLIC_IP];
+}
+
+function browserTool(deps: FetchPageDeps = {}) {
+  return createFetchPageTool({ resolveHost: fakeResolve, ...deps });
+}
+
+function versionProbeCount(): number {
+  return readLog().filter((l) => l.argv.includes("--version")).length;
+}
 
 function readLog(): LogLine[] {
   try {
@@ -142,7 +187,7 @@ function textOf(result: Result): string {
 
 describe("fetch_page browser:true", () => {
   it("renders via one batch (open, networkidle, read), strategy browser, then closes the session", async () => {
-    const tool = createFetchPageTool();
+    const tool = browserTool();
     const result = await tool.execute("t", { url: "https://example.com/app", browser: true });
 
     expect(result.isError).toBeFalsy();
@@ -191,7 +236,7 @@ describe("fetch_page browser:true", () => {
   });
 
   it("uses a unique session per call", async () => {
-    const tool = createFetchPageTool();
+    const tool = browserTool();
     await tool.execute("t", { url: "https://example.com/a", browser: true });
     await tool.execute("t", { url: "https://example.com/b", browser: true });
     const sessions = readLog()
@@ -202,7 +247,7 @@ describe("fetch_page browser:true", () => {
   });
 
   it("tolerates a networkidle timeout and still returns the read text", async () => {
-    const result = await createFetchPageTool().execute("t", {
+    const result = await browserTool().execute("t", {
       url: "https://example.com/networkidle-fails",
       browser: true,
     });
@@ -212,7 +257,7 @@ describe("fetch_page browser:true", () => {
   });
 
   it("a failed open is fatal and its Chrome error page is not returned; session still closed", async () => {
-    const result = await createFetchPageTool().execute("t", {
+    const result = await browserTool().execute("t", {
       url: "https://nonexistent.invalid/open-fails",
       browser: true,
     });
@@ -224,7 +269,7 @@ describe("fetch_page browser:true", () => {
   });
 
   it("applies the maxChars cut and thin check to browser text", async () => {
-    const tool = createFetchPageTool();
+    const tool = browserTool();
     const cut = payloadOf(
       await tool.execute("t", { url: "https://example.com/app", browser: true, maxChars: 10 }),
     );
@@ -242,7 +287,7 @@ describe("fetch_page browser:true", () => {
 
   it("validates the URL before launching the browser", async () => {
     for (const url of ["file:///etc/passwd", "https://user:pass@example.com/x"]) {
-      const result = await createFetchPageTool().execute("t", { url, browser: true });
+      const result = await browserTool().execute("t", { url, browser: true });
       expect(result.isError, url).toBe(true);
     }
     expect(readLog().filter((l) => l.argv.includes("batch"))).toHaveLength(0);
@@ -250,7 +295,7 @@ describe("fetch_page browser:true", () => {
 
   it("missing binary is an unavailable error with install steps, never an HTTP fallback", async () => {
     process.env.FETCH_PAGE_BROWSER_BIN = join(dir, "does-not-exist");
-    const result = await createFetchPageTool().execute("t", {
+    const result = await browserTool().execute("t", {
       url: "https://example.com/app",
       browser: true,
     });
@@ -261,7 +306,7 @@ describe("fetch_page browser:true", () => {
 
   it("too-old agent-browser (< 0.45.0) is unavailable", async () => {
     process.env.FETCH_PAGE_BROWSER_BIN = writeFake("0.27.0");
-    const result = await createFetchPageTool().execute("t", {
+    const result = await browserTool().execute("t", {
       url: "https://example.com/app",
       browser: true,
     });
@@ -274,7 +319,7 @@ describe("fetch_page browser:true", () => {
   it("always closes the session on cancel and on wall-clock timeout", async () => {
     // Cancel mid-batch.
     const controller = new AbortController();
-    const pending = createFetchPageTool().execute(
+    const pending = browserTool().execute(
       "t",
       { url: "https://example.com/hang", browser: true },
       controller.signal,
@@ -288,7 +333,7 @@ describe("fetch_page browser:true", () => {
     expect(readLog().some((l) => l.argv.includes("close"))).toBe(true);
 
     // Wall clock (injected short for the test; default is 45s).
-    const timedOut = await createFetchPageTool({ browserTimeoutMs: 1000 }).execute("t", {
+    const timedOut = await browserTool({ browserTimeoutMs: 1000 }).execute("t", {
       url: "https://example.com/hang",
       browser: true,
     });
@@ -298,10 +343,133 @@ describe("fetch_page browser:true", () => {
   });
 
   it("without browser:true the browser is never launched", async () => {
-    const result = await createFetchPageTool().execute("t", { url: "file:///etc/passwd" });
+    const result = await browserTool().execute("t", { url: "file:///etc/passwd" });
     expect(result.isError).toBe(true);
     expect(readLog()).toHaveLength(0);
   });
+
+  it("version check runs once per process per binary path (cached across calls)", async () => {
+    await browserTool().execute("t", { url: "https://example.com/a", browser: true });
+    await browserTool().execute("t", { url: "https://example.com/b", browser: true });
+    expect(versionProbeCount()).toBe(1);
+  });
+
+  it("a too-old binary is probed once per process too (failure cached)", async () => {
+    process.env.FETCH_PAGE_BROWSER_BIN = writeFake("0.27.0");
+    for (let i = 0; i < 2; i += 1) {
+      const result = await browserTool().execute("t", {
+        url: "https://example.com/app",
+        browser: true,
+      });
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toMatch(/^Error: could not fetch .*agent-browser unavailable:/);
+    }
+    expect(versionProbeCount()).toBe(1);
+    expect(readLog().filter((l) => l.argv.includes("batch"))).toHaveLength(0);
+  });
+
+  it("availability probe is --version only (no Chrome) and shares the cached check", async () => {
+    expect(await isBrowserAvailable()).toBe(true);
+    expect(await isBrowserAvailable()).toBe(true);
+    expect(versionProbeCount()).toBe(1);
+    expect(readLog().filter((l) => l.argv.includes("batch"))).toHaveLength(0);
+    const result = await browserTool().execute("t", {
+      url: "https://example.com/app",
+      browser: true,
+    });
+    expect(result.isError).toBeFalsy();
+    expect(versionProbeCount()).toBe(1);
+  });
+
+  it("availability probe is false for a missing or too-old binary, without launching batch", async () => {
+    process.env.FETCH_PAGE_BROWSER_BIN = join(dir, "does-not-exist");
+    expect(await isBrowserAvailable()).toBe(false);
+    expect(readLog().filter((l) => l.argv.includes("batch"))).toHaveLength(0);
+
+    process.env.FETCH_PAGE_BROWSER_BIN = writeFake("0.44.9");
+    expect(await isBrowserAvailable()).toBe(false);
+    expect(readLog().filter((l) => l.argv.includes("batch"))).toHaveLength(0);
+  });
+
+  it.each([
+    ["https://example.com/open-fails", "navigation", /ERR_NAME_NOT_RESOLVED/],
+    ["https://example.com/blocked-domain", "blocked", /allowed domains/],
+    ["https://example.com/unsafe-port", "blocked", /ERR_UNSAFE_PORT/],
+    ["https://example.com/cloudflare", "blocked", /Cloudflare/],
+    ["https://example.com/open-timeout", "timeout", /Resource temporarily unavailable/],
+    ["https://example.com/read-timeout", "timeout", /operation timed out/],
+  ] as const)("classifies browser failures by message: %s -> %s", async (url, kind, detail) => {
+    const result = await browserTool().execute("t", { url, browser: true });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain(`agent-browser ${kind}:`);
+    expect(textOf(result)).toMatch(detail);
+    expect(textOf(result)).not.toContain(LONG_BROWSER_TEXT);
+    expect(readLog().some((l) => l.argv.includes("close"))).toBe(true);
+  });
+
+  it("wall-clock timeout is classified timeout (not unavailable)", async () => {
+    const result = await browserTool({ browserTimeoutMs: 1000 }).execute("t", {
+      url: "https://example.com/hang",
+      browser: true,
+    });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("agent-browser timeout:");
+    expect(textOf(result)).toMatch(/timed out/i);
+  });
+
+  it("rejects pre-launch when the host resolves to a private address, binary never invoked", async () => {
+    const tool = browserTool({
+      resolveHost: async () => ["10.0.0.1"],
+    });
+    const result = await tool.execute("t", { url: "https://example.com/app", browser: true });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("agent-browser blocked:");
+    expect(textOf(result)).toMatch(/example\.com.*10\.0\.0\.1|10\.0\.0\.1/);
+    expect(readLog()).toHaveLength(0);
+  });
+
+  it("allows a loopback URL pre-launch only when the injected check allows it", async () => {
+    const blocked = await browserTool().execute("t", {
+      url: "http://127.0.0.1:9/app",
+      browser: true,
+    });
+    expect(blocked.isError).toBe(true);
+    expect(textOf(blocked)).toContain("agent-browser blocked:");
+    expect(readLog()).toHaveLength(0);
+
+    const allowed = await browserTool({ isBlockedAddress: () => false }).execute("t", {
+      url: "http://127.0.0.1:9/app",
+      browser: true,
+    });
+    expect(allowed.isError).toBeFalsy();
+    expect(readLog().some((l) => l.argv.includes("batch"))).toBe(true);
+  });
+
+  it("uses read's finalUrl as the final URL after a public redirect", async () => {
+    const result = await browserTool().execute("t", {
+      url: "https://example.com/redirects-public",
+      browser: true,
+    });
+    expect(result.isError).toBeFalsy();
+    expect(payloadOf(result).finalUrl).toBe("https://example.org/final");
+    expect(payloadOf(result).content).toBe(LONG_BROWSER_TEXT);
+  });
+
+  it.each([
+    ["https://example.com/redirects-internal", /127\.0\.0\.1/],
+    ["https://example.com/redirects-private-host", /internal\.example|10\.0\.0\.5/],
+  ] as const)(
+    "discards content and returns blocked when the final URL is %s",
+    async (url, detail) => {
+      const result = await browserTool().execute("t", { url, browser: true });
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toContain("agent-browser blocked:");
+      expect(textOf(result)).toMatch(detail);
+      expect(textOf(result)).not.toContain(LONG_BROWSER_TEXT);
+      expect(result.structuredContent).toBeUndefined();
+      expect(readLog().some((l) => l.argv.includes("close"))).toBe(true);
+    },
+  );
 });
 
 describe("pi-research fetch --browser CLI", () => {
