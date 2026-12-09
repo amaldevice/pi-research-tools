@@ -258,9 +258,7 @@ describe("fetch_page text routing", () => {
 
   it("names unsupported content types in the error", async () => {
     const tool = testTool();
-    for (const [path, type] of [
-      ["/binary", "image/png"],
-    ] as const) {
+    for (const [path, type] of [["/binary", "image/png"]] as const) {
       const result = await tool.execute("t", { url: `${base}${path}` });
       expect(result.isError).toBe(true);
       expect(textOf(result)).toContain(type);
@@ -542,7 +540,7 @@ describe("pi-research fetch CLI", () => {
     const usageOut = await runCli(["fetch"], toolsWith(fake({})));
     expect(usageOut.exitCode).toBe(2);
     const badFlag = await runCli(
-      ["fetch", "https://example.com/x", "--browser"],
+      ["fetch", "https://example.com/x", "--bogus"],
       toolsWith(fake({})),
     );
     expect(badFlag.exitCode).toBe(2);

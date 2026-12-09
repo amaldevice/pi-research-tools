@@ -63,7 +63,7 @@ const RECENCIES = ["day", "week", "month", "year"] as const;
 type OptDef = {
   flag: string;
   key: string;
-  kind: "number" | "enum" | "string" | "repeatable-string";
+  kind: "number" | "enum" | "string" | "repeatable-string" | "boolean";
   values?: readonly string[];
   required?: boolean;
 };
@@ -102,7 +102,10 @@ const SPECS = {
   download: { arg: { name: "paperId", key: "paperId" }, options: [] },
   fetch: {
     arg: { name: "url", key: "url" },
-    options: [{ flag: "--max-chars", key: "maxChars", kind: "number" }],
+    options: [
+      { flag: "--max-chars", key: "maxChars", kind: "number" },
+      { flag: "--browser", key: "browser", kind: "boolean" },
+    ],
   },
   web: {
     arg: { name: "query", key: "query" },
@@ -128,7 +131,7 @@ Usage:
   pi-research alpha <query> [--mode semantic|keyword|agentic|both|all]
   pi-research hf <query> [--type model|dataset|space|all] [--num-results N]
   pi-research download <paperId>
-  pi-research fetch <url> [--max-chars N]
+  pi-research fetch <url> [--max-chars N] [--browser]
   pi-research web <query> [--engine auto|${WEB_ENGINE_NAMES.join("|")}] [--num-results N] [--domain D]... [--exclude-domain D]... [--recency day|week|month|year]
 
 Global flags:
@@ -155,6 +158,10 @@ function parseArgs(command: Command, spec: CmdSpec, tokens: string[]): Record<st
 
     const opt = byFlag.get(token);
     if (!opt) throw new CliError(`Unknown flag for ${command}: ${token}`);
+    if (opt.kind === "boolean") {
+      params[opt.key] = true;
+      continue;
+    }
     const raw = tokens[++i];
     if (raw === undefined) throw new CliError(`Flag ${opt.flag} requires a value`);
 

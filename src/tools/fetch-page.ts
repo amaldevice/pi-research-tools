@@ -1,5 +1,6 @@
 import { Type } from "typebox";
 import { fail } from "../errors.js";
+import { fetchViaBrowser } from "../fetch/browser.js";
 import { extractHtmlToMarkdown } from "../fetch/html-markdown.js";
 import {
   HttpStatusError,
@@ -23,6 +24,8 @@ export interface FetchPageDeps {
   timeoutMs?: number;
   /** Post-decompression byte cap override for every route; defaults to 5 MB (text) / 20 MB (PDF). */
   maxBytes?: number;
+  /** Browser wall-clock budget in ms; defaults to the spec's 45s clock. */
+  browserTimeoutMs?: number;
 }
 
 function effectiveMaxChars(value: number | undefined): number {
@@ -94,6 +97,32 @@ function isCloudflareChallenge(error: HttpStatusError): boolean {
   return /challenge/i.test(headerValue(error.headers, "cf-mitigated"));
 }
 
+function renderPayload(payload: FetchPagePayloadType) {
+  const lines = [UNTRUSTED_BANNER];
+  if (payload.title) lines.push(`Title: ${payload.title}`);
+  lines.push(`URL: ${payload.finalUrl}`);
+  if (payload.truncated) {
+    lines.push(`Truncated: ${payload.content.length} of ${payload.totalChars} characters`);
+  }
+  if (
+    payload.strategy === "http" &&
+    payload.thin &&
+    (payload.contentType === "text/html" || payload.contentType === "application/xhtml+xml")
+  ) {
+    lines.push(
+      "Rendering: little text was extracted; this page may need JavaScript to render properly. " +
+        "Retry with browser: true to render it in a headless browser.",
+    );
+  }
+  lines.push("", payload.content);
+  return {
+    content: [{ type: "text" as const, text: lines.join("\n") }],
+    structuredContent: payload,
+    isError: false,
+    details: {},
+  };
+}
+
 export function createFetchPageTool(deps: FetchPageDeps = {}) {
   return {
     name: "fetch_page",
@@ -110,14 +139,41 @@ export function createFetchPageTool(deps: FetchPageDeps = {}) {
           description: "Maximum characters of content (default 20000, maximum 100000)",
         }),
       ),
+      browser: Type.Optional(
+        Type.Boolean({
+          description:
+            "Render JavaScript pages in a headless browser via agent-browser (default false; requires agent-browser >= 0.45.0 installed)",
+        }),
+      ),
     }),
     outputSchema: FetchPagePayload,
     async execute(
       _toolCallId: string,
-      params: { url: string; maxChars?: number },
+      params: { url: string; maxChars?: number; browser?: boolean },
       signal?: AbortSignal,
     ) {
       try {
+        const maxChars = effectiveMaxChars(params.maxChars);
+        if (params.browser) {
+          const rendered = await fetchViaBrowser(params.url, {
+            isBlockedAddress: deps.isBlockedAddress,
+            timeoutMs: deps.browserTimeoutMs,
+            signal,
+          });
+          const payload: FetchPagePayloadType = {
+            url: params.url,
+            finalUrl: rendered.finalUrl,
+            title: rendered.title,
+            content: rendered.text.slice(0, maxChars),
+            contentType: mediaTypeOf(rendered.contentType),
+            truncated: rendered.text.length > maxChars,
+            totalChars: rendered.text.length,
+            thin: rendered.text.length < 200,
+            strategy: "browser",
+            provenance: "untrusted_web_data",
+          };
+          return renderPayload(payload);
+        }
         const fetched = await safeFetch(params.url, {
           isBlockedAddress: deps.isBlockedAddress,
           timeoutMs: deps.timeoutMs,
@@ -139,7 +195,6 @@ export function createFetchPageTool(deps: FetchPageDeps = {}) {
           fetched.finalUrl,
         );
 
-        const maxChars = effectiveMaxChars(params.maxChars);
         const payload: FetchPagePayloadType = {
           url: params.url,
           finalUrl: fetched.finalUrl,
@@ -153,25 +208,7 @@ export function createFetchPageTool(deps: FetchPageDeps = {}) {
           provenance: "untrusted_web_data",
         };
 
-        const lines = [UNTRUSTED_BANNER];
-        if (payload.title) lines.push(`Title: ${payload.title}`);
-        lines.push(`URL: ${payload.finalUrl}`);
-        if (payload.truncated) {
-          lines.push(`Truncated: ${payload.content.length} of ${payload.totalChars} characters`);
-        }
-        if (payload.thin && (mediaType === "text/html" || mediaType === "application/xhtml+xml")) {
-          lines.push(
-            "Rendering: little text was extracted; this page may need JavaScript to render properly.",
-          );
-        }
-        lines.push("", payload.content);
-
-        return {
-          content: [{ type: "text" as const, text: lines.join("\n") }],
-          structuredContent: payload,
-          isError: false,
-          details: {},
-        };
+        return renderPayload(payload);
       } catch (error) {
         if (error instanceof HttpStatusError) {
           if (isCloudflareChallenge(error)) {
