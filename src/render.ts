@@ -4,11 +4,14 @@ import { renderErrors } from "./errors.js";
 /** One action hint per failed Engine, keyed by its error kind (ADR 0004 ranking below). */
 function hintFor(fallback: WebSearchPayload["fallbacks"][number]): string {
   const envVar = /set ([A-Z][A-Z0-9_]*) to use/.exec(fallback.message)?.[1];
+  const setVar = /set ([A-Z][A-Z0-9_]*)\b/.exec(fallback.message)?.[1];
   switch (fallback.kind) {
     case "auth":
       return envVar ? `set ${envVar}` : "set a valid API key for this Engine";
     case "config":
-      return "fix this Engine's configuration";
+      return setVar
+        ? `fix this Engine's configuration; set ${setVar} correctly`
+        : "fix this Engine's configuration";
     case "quota":
       return "wait for the quota to reset, or set a key with quota";
     case "rate_limit":

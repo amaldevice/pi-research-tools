@@ -45,6 +45,12 @@ export interface WebEngine {
   /** Env var holding the key, read on every call; absent for keyless Engines. */
   envVar?: string;
   filters: EngineFilterSupport;
+  /**
+   * Per-recency override (#72): an Engine may support some recency windows
+   * natively but not others (SearXNG has no `week`). Returning "none" for a
+   * window records it as `partial` in the Payload.
+   */
+  recencySupport?: (recency: RecencyFilter) => "native" | "none";
   search: (request: EngineSearchRequest) => Promise<WebResult[]>;
 }
 
