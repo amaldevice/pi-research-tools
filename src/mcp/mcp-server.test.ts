@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { fileURLToPath } from "node:url";
 import { Client as V1Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport as V1Transport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -14,8 +14,18 @@ const CORE_FIVE = ["search_web", "fetch_page", "deep_research", "academic_search
 async function fakeSearxng(
   status = 200,
   resultUrl = "https://example.com/fake",
+  delayMs = 0,
 ): Promise<{ url: string; close(): Promise<void> }> {
   const server: Server = createServer((req, res) => {
+    if (delayMs > 0) {
+      const timer = setTimeout(() => respond(), delayMs);
+      res.on("close", () => clearTimeout(timer));
+      const respond = () => handle(req, res);
+      return;
+    }
+    handle(req, res);
+  });
+  function handle(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     if (url.pathname !== "/search") {
       res.writeHead(404).end();
@@ -39,7 +49,7 @@ async function fakeSearxng(
         unresponsive_engines: [],
       }),
     );
-  });
+  }
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   if (typeof address !== "object" || address === null) throw new Error("no fake server address");
@@ -70,8 +80,8 @@ afterEach(async () => {
   fake = undefined;
 });
 
-async function startFake(status = 200, resultUrl?: string) {
-  fake = await fakeSearxng(status, resultUrl);
+async function startFake(status = 200, resultUrl?: string, delayMs = 0) {
+  fake = await fakeSearxng(status, resultUrl, delayMs);
   return fake.url;
 }
 
@@ -171,6 +181,7 @@ interface RawResponse {
 class RawServer {
   proc: ChildProcess;
   buffer = "";
+  stderr = "";
   lines: string[] = [];
   waiters: Array<{ resolve: (r: RawResponse) => void }> = [];
   queued: RawResponse[] = [];
@@ -181,6 +192,8 @@ class RawServer {
       env,
       stdio: ["pipe", "pipe", "pipe"],
     });
+    this.proc.stderr!.setEncoding("utf8");
+    this.proc.stderr!.on("data", (chunk: string) => (this.stderr += chunk));
     this.proc.stdout!.setEncoding("utf8");
     this.proc.stdout!.on("data", (chunk: string) => {
       this.buffer += chunk;
@@ -233,9 +246,14 @@ class RawServer {
 
 async function startRaw(
   status = 200,
-  opts: { args?: string[]; resultUrl?: string; extraEnv?: Record<string, string> } = {},
+  opts: {
+    args?: string[];
+    resultUrl?: string;
+    extraEnv?: Record<string, string>;
+    delayMs?: number;
+  } = {},
 ) {
-  const url = await startFake(status, opts.resultUrl);
+  const url = await startFake(status, opts.resultUrl, opts.delayMs);
   const raw = new RawServer({ ...serverEnv(url), ...opts.extraEnv }, opts.args);
   closers.push(() => raw.kill());
   return raw;
@@ -606,5 +624,191 @@ describe("pi-research mcp raw transcripts (#116)", () => {
     expect(detail.result?.structuredContent).toBeUndefined();
     expect(typeof detail.result?.isError).toBe("boolean");
     expect(contentTextOf(detail).length).toBeLessThanOrEqual(32_000);
+  }, 60000);
+});
+
+// --- #118 progress / cancel / clamp through the spawned process -----------
+
+function parsedLines(raw: RawServer): Array<Record<string, any>> {
+  return raw.lines.map((l) => JSON.parse(l) as Record<string, any>);
+}
+
+async function waitForLine(
+  raw: RawServer,
+  pred: (m: Record<string, any>) => boolean,
+  timeoutMs = 20_000,
+): Promise<Record<string, any>> {
+  const start = Date.now();
+  for (;;) {
+    const hit = parsedLines(raw).find(pred);
+    if (hit) return hit;
+    if (Date.now() - start > timeoutMs) throw new Error(`timeout; lines=${raw.lines.join("\n")}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+async function viWaitFor(fn: () => void): Promise<void> {
+  const start = Date.now();
+  for (;;) {
+    try {
+      fn();
+      return;
+    } catch (e) {
+      if (Date.now() - start > 10_000) throw e;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+}
+
+describe("pi-research mcp progress/cancel/clamp (#118)", () => {
+  it("raw legacy: progress in order with token, monotonic, none after; none without token", async () => {
+    const raw = await startRaw(200, { resultUrl: "http://127.0.0.1:9/page" });
+    await initialize(raw);
+    raw.send({
+      jsonrpc: "2.0",
+      id: 10,
+      method: "tools/call",
+      params: {
+        name: "deep_research",
+        arguments: { query: "widget cache", depth: "quick" },
+        _meta: { progressToken: "tok-raw" },
+      },
+    });
+    await waitForLine(raw, (m) => m.id === 10);
+    const messages = parsedLines(raw);
+    const progress = messages.filter((m) => m.method === "notifications/progress");
+    expect(progress.length).toBeGreaterThanOrEqual(3);
+    for (const p of progress) expect(p.params.progressToken).toBe("tok-raw");
+    const values = progress.map((p) => p.params.progress as number);
+    expect(values).toEqual([...values].sort((a, b) => a - b));
+    expect(new Set(values).size).toBe(values.length);
+    const texts = progress.map((p) => String(p.params.message ?? ""));
+    expect(texts.some((t) => t.startsWith("searching"))).toBe(true);
+    expect(texts.some((t) => t.startsWith("reading"))).toBe(true);
+    expect(texts.some((t) => t.startsWith("ranking"))).toBe(true);
+    expect(texts.findIndex((t) => t.startsWith("reading"))).toBeGreaterThan(
+      texts.findIndex((t) => t.startsWith("searching")),
+    );
+    expect(texts.findIndex((t) => t.startsWith("ranking"))).toBeGreaterThan(
+      texts.findIndex((t) => t.startsWith("reading")),
+    );
+    const respIdx = messages.findIndex((m) => m.id === 10);
+    expect(
+      messages.slice(respIdx + 1).filter((m) => m.method === "notifications/progress"),
+    ).toEqual([]);
+
+    const raw2 = await startRaw(200, { resultUrl: "http://127.0.0.1:9/page" });
+    await initialize(raw2);
+    await callRaw(raw2, 2, "deep_research", { query: "widget cache", depth: "quick" });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(parsedLines(raw2).filter((m) => m.method === "notifications/progress")).toEqual([]);
+  }, 90000);
+
+  it("SDK v1 onProgress receives deep_research progress in order", async () => {
+    const url = await startFake(200, "http://127.0.0.1:9/page");
+    const transport = new V1Transport({
+      command: process.execPath,
+      args: SERVER_ARGS,
+      cwd: ROOT,
+      env: serverEnv(url),
+      stderr: "pipe",
+    });
+    const client = new V1Client({ name: "test-v1-progress", version: "1.0.0" });
+    closers.push(async () => {
+      await client.close().catch(() => undefined);
+    });
+    await client.connect(transport);
+    const seen: Array<{ progress: number; message?: string }> = [];
+    const result = await client.callTool(
+      { name: "deep_research", arguments: { query: "widget cache", depth: "quick" } },
+      undefined,
+      {
+        onprogress: (p: { progress: number; total?: number; message?: string }) => {
+          seen.push(p);
+        },
+      },
+    );
+    // Blocked loopback page: nothing gathered, so the Digest may be isError —
+    // progress delivery is what this test pins.
+    expect(typeof result.isError).toBe("boolean");
+    expect(seen.length).toBeGreaterThanOrEqual(3);
+    const values = seen.map((s) => s.progress);
+    expect(values).toEqual([...values].sort((a, b) => a - b));
+    expect(seen.some((s) => String(s.message).startsWith("searching"))).toBe(true);
+    expect(seen.some((s) => String(s.message).startsWith("ranking"))).toBe(true);
+  }, 60000);
+
+  it("raw: cancelled stops a slow call, no response, process responsive; unknown id ignored", async () => {
+    const raw = await startRaw(200, { resultUrl: "http://127.0.0.1:9/page", delayMs: 8_000 });
+    await initialize(raw);
+    raw.send({
+      jsonrpc: "2.0",
+      id: 10,
+      method: "tools/call",
+      params: { name: "deep_research", arguments: { query: "widget cache" } },
+    });
+    await new Promise((r) => setTimeout(r, 400));
+    raw.send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 999 } });
+    raw.send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 10 } });
+    raw.send({ jsonrpc: "2.0", id: 11, method: "ping", params: {} });
+    const ping = await waitForLine(raw, (m) => m.id === 11, 15_000);
+    expect(ping.result).toEqual({});
+    await new Promise((r) => setTimeout(r, 1_500));
+    expect(parsedLines(raw).filter((m) => m.id === 10)).toEqual([]);
+  }, 60000);
+
+  it("raw clamp=2 bounds a slow standard call; invalid env notes and defaults", async () => {
+    const raw = await startRaw(200, {
+      resultUrl: "http://127.0.0.1:9/page",
+      delayMs: 10_000,
+      extraEnv: { PI_RESEARCH_MCP_MAX_SECONDS: "2" },
+    });
+    await initialize(raw);
+    const started = Date.now();
+    const res = await callRaw(raw, 2, "deep_research", {
+      query: "widget cache",
+      depth: "standard",
+    });
+    expect(Date.now() - started).toBeLessThan(8_000);
+    expect(res.error).toBeUndefined();
+    expect(contentTextOf(res)).toContain("partial:");
+
+    const rawBad = await startRaw(200, {
+      resultUrl: "http://127.0.0.1:9/page",
+      extraEnv: { PI_RESEARCH_MCP_MAX_SECONDS: "abc" },
+    });
+    await initialize(rawBad);
+    await callRaw(rawBad, 2, "deep_research", { query: "widget cache", depth: "quick" });
+    await viWaitFor(() => expect(rawBad.stderr).toContain("PI_RESEARCH_MCP_MAX_SECONDS"));
+  }, 90000);
+
+  it("raw clamp=200: fast deep finishes unpartialled", async () => {
+    const raw = await startRaw(200, {
+      resultUrl: "http://127.0.0.1:9/page",
+      extraEnv: { PI_RESEARCH_MCP_MAX_SECONDS: "200" },
+    });
+    await initialize(raw);
+    const res = await callRaw(raw, 2, "deep_research", { query: "widget cache", depth: "deep" });
+    expect(res.error).toBeUndefined();
+    expect(contentTextOf(res)).not.toContain("partial:");
+  }, 90000);
+
+  it("raw modern: _meta.progressToken on modern connection emits progress", async () => {
+    const raw = await startRaw(200, { resultUrl: "http://127.0.0.1:9/page" });
+    await raw.request({ jsonrpc: "2.0", id: 1, method: "server/discover", params: MODERN_META });
+    raw.send({
+      jsonrpc: "2.0",
+      id: 10,
+      method: "tools/call",
+      params: {
+        name: "deep_research",
+        arguments: { query: "widget cache", depth: "quick" },
+        _meta: { ...MODERN_META._meta, progressToken: "tok-modern-raw" },
+      },
+    });
+    await waitForLine(raw, (m) => m.id === 10);
+    const progress = parsedLines(raw).filter((m) => m.method === "notifications/progress");
+    expect(progress.length).toBeGreaterThanOrEqual(3);
+    for (const p of progress) expect(p.params.progressToken).toBe("tok-modern-raw");
   }, 60000);
 });

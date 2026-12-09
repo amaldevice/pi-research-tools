@@ -7,11 +7,11 @@
  * 32,000-character cap on every result text (ADR 0009).
  */
 import { createInterface } from "node:readline";
-import { McpProtocol, parseLine, type McpToolDef } from "./protocol.js";
+import { McpProtocol, parseLine, type McpNotificationSink, type McpToolDef } from "./protocol.js";
 import { CORE_TOOL_NAMES } from "./tool-selection.js";
 import { searchWebTool } from "../tools/search-web.js";
 import { fetchPageTool, createFetchPageTool } from "../tools/fetch-page.js";
-import { deepResearchTool, createDeepResearchTool } from "../tools/deep-research.js";
+import { createDeepResearchTool } from "../tools/deep-research.js";
 import { academicSearchTool } from "../tools/academic-search.js";
 import { paperDetailTool } from "../tools/paper-detail.js";
 import { downloadPaperTool } from "../tools/download-paper.js";
@@ -24,6 +24,28 @@ const SERVER_INFO = { name: "pi-research", version: "0.2.0" };
 
 /** ADR 0009: no MCP result exceeds 32,000 characters. */
 export const MCP_RESULT_MAX_CHARS = 32_000;
+
+/** ADR 0009 default wall-clock clamp for MCP calls, in ms. */
+export const MCP_DEFAULT_MAX_MS = 55_000;
+
+/**
+ * Reads PI_RESEARCH_MCP_MAX_SECONDS for one call (#118). Unset → 55s; a
+ * positive integer overrides (a larger value restores the real deep clock);
+ * anything else falls back to 55s with a stderr note.
+ */
+export function resolveMcpMaxMs(
+  env: Record<string, string | undefined> = process.env,
+  onInvalid: (message: string) => void = (m) => process.stderr.write(`${m}\n`),
+): number {
+  const raw = env.PI_RESEARCH_MCP_MAX_SECONDS;
+  if (raw === undefined || raw.trim() === "") return MCP_DEFAULT_MAX_MS;
+  const seconds = Number(raw.trim());
+  if (Number.isInteger(seconds) && seconds > 0) return seconds * 1000;
+  onInvalid(
+    `pi-research mcp: ignoring invalid PI_RESEARCH_MCP_MAX_SECONDS=${JSON.stringify(raw)}; using the 55s default`,
+  );
+  return MCP_DEFAULT_MAX_MS;
+}
 const TRUNCATION_MARKER = "\n[truncated to fit the MCP result cap]";
 
 function capResultText(text: string): string {
@@ -45,6 +67,7 @@ interface AdaptableTool {
     id: string,
     params: never,
     signal?: AbortSignal,
+    onUpdate?: (update: { content: Array<{ text: string }> }) => void,
   ): Promise<{ content: Array<{ text: string }>; isError?: boolean }>;
 }
 
@@ -72,9 +95,9 @@ function adaptTool(
     description,
     inputSchema: opts.inputSchema ?? (tool.parameters as Record<string, unknown>),
     annotations,
-    async execute(id, params) {
+    async execute(id, params, signal, onUpdate) {
       const effective = opts.transformParams ? opts.transformParams(params) : params;
-      const result = await tool.execute(id, effective as never);
+      const result = await tool.execute(id, effective as never, signal, onUpdate as never);
       return {
         text: capResultText(result.content[0]?.text ?? ""),
         isError: result.isError ?? false,
@@ -120,7 +143,11 @@ export function createMcpTools(
   deps: McpToolDeps = {},
 ): McpToolDef[] {
   const fetchPage = deps.fetchPageTool ?? fetchPageTool;
-  const deepResearch = deps.deepResearchTool ?? deepResearchTool;
+  // Default deep_research carries the per-call 55s clamp (read from env on
+  // every call, #118); injected tools (tests) keep their own deps untouched.
+  const deepResearch =
+    deps.deepResearchTool ??
+    createDeepResearchTool({ maxWallMs: () => resolveMcpMaxMs(process.env) });
   const byName: Record<string, McpToolDef> = {
     search_web: adaptTool(
       searchWebTool as unknown as AdaptableTool,
@@ -138,7 +165,7 @@ export function createMcpTools(
     ),
     deep_research: adaptTool(
       deepResearch as unknown as AdaptableTool,
-      "Research a question across web search and page reading; returns a bounded Digest of ranked Passages grouped under numbered sources. Untrusted web data; see maxChars.",
+      "Research a question across web search and page reading; returns a bounded Digest of ranked Passages grouped under numbered sources. Untrusted web data; the server caps time (default 55s) to fit client timeouts.",
       READ_ONLY_ANNOTATIONS,
     ),
     academic_search: adaptTool(
@@ -188,8 +215,9 @@ export function createMcpTools(
 export function createMcpProtocol(
   names: readonly string[] = CORE_TOOL_NAMES,
   deps: McpToolDeps = {},
+  opts: { onNotification?: McpNotificationSink } = {},
 ): McpProtocol {
-  return new McpProtocol(createMcpTools(names, deps), SERVER_INFO);
+  return new McpProtocol(createMcpTools(names, deps), SERVER_INFO, opts);
 }
 
 /** Runs the stdio loop until stdin closes, then resolves (process exits). */
@@ -198,16 +226,24 @@ export async function runMcpStdio(
   output: NodeJS.WritableStream = process.stdout,
   protocol: McpProtocol = createMcpProtocol(),
 ): Promise<void> {
+  protocol.setNotificationSink((message) => {
+    output.write(`${JSON.stringify(message)}\n`);
+  });
   const rl = createInterface({ input, terminal: false });
-  let chain: Promise<void> = Promise.resolve();
+  // Lines are handled as they arrive, not serialised behind a running call:
+  // a notifications/cancelled (or ping) must take effect while a long
+  // tools/call is in flight (#118; #119 adds the 2-concurrency queue).
+  const pending = new Set<Promise<void>>();
   rl.on("line", (line) => {
     if (!line.trim()) return;
-    chain = chain.then(async () => {
+    const job = (async () => {
       const { message, parseError } = parseLine(line);
       const responses = parseError ? [parseError] : await protocol.handle(message);
       for (const response of responses) output.write(`${JSON.stringify(response)}\n`);
-    });
+    })();
+    pending.add(job);
+    void job.finally(() => pending.delete(job));
   });
   await new Promise<void>((resolve) => rl.on("close", resolve));
-  await chain;
+  while (pending.size > 0) await Promise.all(pending);
 }
