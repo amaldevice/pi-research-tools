@@ -152,7 +152,7 @@ export class McpProtocol {
    * A request on a modern-pinned connection must carry the _meta envelope;
    * missing fields are -32602 and an unknown version is -32022.
    */
-  async handle(message: unknown): Promise<JsonRpcResponse[]> {
+  async handle(message: unknown, signal?: AbortSignal): Promise<JsonRpcResponse[]> {
     if (!isRecord(message) || message.jsonrpc !== "2.0" || typeof message.method !== "string") {
       const id = isRecord(message) && "id" in message ? (message.id as JsonRpcId) : null;
       return [this.error(id, INVALID_REQUEST, "Invalid Request")];
@@ -222,7 +222,7 @@ export class McpProtocol {
           }),
         ];
       case "tools/call":
-        return [await this.callTool(id, params)];
+        return [await this.callTool(id, params, signal)];
       default:
         return [this.error(id, METHOD_NOT_FOUND, "Method not found")];
     }
@@ -237,7 +237,11 @@ export class McpProtocol {
     }));
   }
 
-  private async callTool(id: JsonRpcId, params: Record<string, unknown>): Promise<JsonRpcResponse> {
+  private async callTool(
+    id: JsonRpcId,
+    params: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<JsonRpcResponse> {
     const name = params.name;
     if (typeof name !== "string" || name.length === 0) {
       return this.error(id, INVALID_PARAMS, "tools/call requires a tool name");
@@ -257,7 +261,7 @@ export class McpProtocol {
 
     let outcome: McpToolResult;
     try {
-      outcome = await tool.execute(String(id), args);
+      outcome = await tool.execute(String(id), args, signal);
     } catch (error) {
       outcome = { text: messageOf(error), isError: true };
     }
