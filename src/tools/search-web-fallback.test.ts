@@ -45,6 +45,8 @@ function stubEngines(handlers: { exa: Handler; tavily: Handler }) {
   vi.stubEnv("PARALLEL_API_KEY", "");
   vi.stubEnv("TINYFISH_API_KEY", "");
   vi.stubEnv("SEARXNG_URL", "");
+  // #73 adds keyless Exa MCP last (cannot be left keyless); keep these #64 tests scoped via the order env var.
+  vi.stubEnv("WEB_SEARCH_ENGINES", "exa,tavily,parallel,tinyfish,searxng");
   return { fetchMock, calls, maxActive: () => maxActive };
 }
 

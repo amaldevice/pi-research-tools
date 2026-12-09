@@ -1,4 +1,5 @@
 import { exaEngine, type WebEngine } from "./exa.js";
+import { exaMcpEngine } from "./exa-mcp.js";
 import { parallelEngine } from "./parallel.js";
 import { searxngEngine } from "./searxng.js";
 import { tavilyEngine } from "./tavily.js";
@@ -20,6 +21,7 @@ export const ENGINES: readonly WebEngine[] = [
   parallelEngine,
   tinyfishEngine,
   searxngEngine,
+  exaMcpEngine,
 ];
 
 export const WEB_ENGINE_NAMES: string[] = ENGINES.map((engine) => engine.name);
@@ -27,9 +29,8 @@ export const WEB_ENGINE_NAMES: string[] = ENGINES.map((engine) => engine.name);
 /**
  * The full default `auto` order (#68, spec #60): keyed Engines first
  * (Exa, Tavily, Parallel, TinyFish), then keyless (SearXNG, Exa MCP).
- * DuckDuckGo is opt-in only and deliberately excluded. Adapters for
- * Exa MCP lands in #73; until it registers,
- * `resolveAutoCandidates` simply does not try them.
+ * DuckDuckGo is opt-in only and deliberately excluded. Until its adapter
+ * registers (#74), `resolveAutoCandidates` simply does not try it.
  */
 export const DEFAULT_AUTO_ENGINE_NAMES: readonly string[] = [
   "exa",
