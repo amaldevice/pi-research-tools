@@ -1,5 +1,6 @@
 import { clean } from "../text.js";
-import type { EngineErrorKind, WebResult } from "../types.js";
+import type { EngineErrorKind, RecencyFilter, WebResult } from "../types.js";
+import { recencyCutoff } from "./filters.js";
 
 /** A web search Engine failure, already classified by the Engine's adapter (#60, ADR 0004). */
 export class EngineFailure extends Error {
@@ -19,7 +20,23 @@ export class EngineFailure extends Error {
 export interface EngineSearchRequest {
   query: string;
   numResults: number;
+  /** Normalized include domains (see engines/filters.ts); empty/absent = no filter. */
+  domains?: string[];
+  /** Normalized exclude domains; empty/absent = no filter. */
+  excludeDomains?: string[];
+  recency?: RecencyFilter;
   signal?: AbortSignal;
+}
+
+/**
+ * Native filter support an Engine adapter declares (#67 seam for #70-#74):
+ * "native" = send the filter to the Engine; "none" = rely on the client-side
+ * re-application in web-search.ts (domains are then recorded as `client`,
+ * recency as `partial`, since undated results are kept).
+ */
+export interface EngineFilterSupport {
+  domains: "native" | "none";
+  recency: "native" | "none";
 }
 
 /** One web search Engine. Adding an Engine is one adapter plus one registry entry. */
@@ -27,6 +44,7 @@ export interface WebEngine {
   name: string;
   /** Env var holding the key, read on every call; absent for keyless Engines. */
   envVar?: string;
+  filters: EngineFilterSupport;
   search: (request: EngineSearchRequest) => Promise<WebResult[]>;
 }
 
@@ -85,7 +103,15 @@ async function exaSearch(request: EngineSearchRequest): Promise<WebResult[]> {
     response = await fetch("https://api.exa.ai/search", {
       method: "POST",
       headers: { "content-type": "application/json", "x-api-key": apiKey ?? "" },
-      body: JSON.stringify({ query: request.query, numResults: request.numResults }),
+      body: JSON.stringify({
+        query: request.query,
+        numResults: request.numResults,
+        ...(request.domains?.length ? { includeDomains: request.domains } : {}),
+        ...(request.excludeDomains?.length ? { excludeDomains: request.excludeDomains } : {}),
+        ...(request.recency
+          ? { startPublishedDate: `${recencyCutoff(request.recency)}T00:00:00.000Z` }
+          : {}),
+      }),
       signal: request.signal,
     });
   } catch (error) {
@@ -140,5 +166,6 @@ async function exaSearch(request: EngineSearchRequest): Promise<WebResult[]> {
 export const exaEngine: WebEngine = {
   name: "exa",
   envVar: "EXA_API_KEY",
+  filters: { domains: "native", recency: "native" },
   search: exaSearch,
 };

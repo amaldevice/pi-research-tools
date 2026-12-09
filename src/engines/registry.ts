@@ -1,7 +1,7 @@
 import { exaEngine, type WebEngine } from "./exa.js";
 import { tavilyEngine } from "./tavily.js";
 
-export type { EngineSearchRequest, WebEngine } from "./exa.js";
+export type { EngineFilterSupport, EngineSearchRequest, WebEngine } from "./exa.js";
 export { EngineFailure } from "./exa.js";
 export { resetEngineState } from "./state.js";
 
