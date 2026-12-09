@@ -1,5 +1,6 @@
 import { Type } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
+import type { AgentToolUpdateCallback } from "@earendil-works/pi-coding-agent";
 import type { BlockedAddressCheck } from "../fetch/http-client.js";
 import { HttpStatusError } from "../fetch/http-client.js";
 import {
@@ -39,7 +40,8 @@ export type DeepDepth = "quick" | "standard" | "deep";
 
 /**
  * The depth table (#107 Pipeline, #111): mechanical Sub-query cap, pages read,
- * wall clock, read concurrency, PDF cap. The wall clock is enforced by #113;
+ * wall clock, read concurrency, PDF cap. The wall clock is enforced by #113
+ * (search ≤35%, no new reads after 85%, in-flight reads abort at 100%);
  * until #112 lands mechanical expansion, a call with no caller `queries`
  * runs the query verbatim (1 Sub-query) at every depth.
  */
@@ -164,6 +166,42 @@ export interface DeepResearchDeps {
    * download. Defaults to the shared singleton.
    */
   pageCache?: PageCache;
+  /**
+   * Injectable clock in ms; defaults to `Date.now`. Deadline timers use the
+   * global `setTimeout`, so `vi.useFakeTimers()` drives both in tests.
+   */
+  now?: () => number;
+}
+
+/** The host's abort reason (an `AbortError`) for a signal, or a fresh one. */
+function abortReasonOf(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason;
+  if (reason instanceof Error) return reason;
+  return Object.assign(new Error("aborted"), { name: "AbortError" });
+}
+
+/**
+ * Race `promise` against `signal`: rejects with the signal's AbortError when
+ * the signal fires, even if the underlying work ignores it (the losing
+ * promise's later settlement is swallowed, never unhandled).
+ */
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  promise.catch(() => {});
+  if (signal.aborted) return Promise.reject(abortReasonOf(signal));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortReasonOf(signal));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 /** Mirror fetch_page's maxChars convention: default when unset/invalid, clamped to the maximum. */
@@ -484,8 +522,10 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
         recency?: RecencyFilter;
       },
       signal?: AbortSignal,
+      onUpdate?: AgentToolUpdateCallback<Record<string, never>>,
     ) {
-      const startedAt = Date.now();
+      const now = deps.now ?? Date.now;
+      const startedAt = now();
       const maxChars = effectiveMaxChars(params.maxChars);
       const depthName: DeepDepth =
         params.depth && params.depth in DEEP_DEPTHS ? params.depth : "standard";
@@ -515,14 +555,14 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
             pagesAttempted: 0,
             pagesRead: 0,
             passages: 0,
-            durationMs: Date.now() - startedAt,
+            durationMs: now() - startedAt,
           },
           truncated: false,
           droppedPassages: 0,
           filters: { domains: "none", recency: "none" },
           provenance: "untrusted_web_data",
         };
-        const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
+        const seconds = ((now() - startedAt) / 1000).toFixed(1);
         return {
           content: [{ type: "text" as const, text: renderDigest(payload, seconds, true) }],
           structuredContent: payload,
@@ -539,24 +579,86 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
           ? callerQueries.map((text) => ({ text, origin: "caller" as const }))
           : [{ text: params.query, origin: "caller" as const }];
 
-      // One shared abort signal for the whole search phase, derived from the
-      // caller's. Engine cooldown state lives in the shared in-memory module
-      // state (engines/state.ts), so sub-queries through searchWeb share it.
-      const searchController = new AbortController();
-      if (signal?.aborted) searchController.abort();
-      signal?.addEventListener("abort", () => searchController.abort(), { once: true });
+      // The depth clock (#113, ADR 0007/#107 Pipeline): search ends at 35% of
+      // the wall clock, no new reads start after 85%, and at 100% in-flight
+      // reads abort and the Digest returns with what was gathered. Ranking
+      // after that runs on already-read pages only, with no extension.
+      const clockMs = depthCfg.wallClockMs;
+      const searchPhaseEndMs = clockMs * 0.35;
+      const readPhaseEndMs = clockMs * 0.85;
+      const emitProgress = (text: string) => {
+        try {
+          onUpdate?.({ content: [{ type: "text", text }], details: {} });
+        } catch {
+          // A host update hook that throws must never fail the call.
+        }
+      };
+      const throwIfCallerAborted = () => {
+        if (signal?.aborted) throw abortReasonOf(signal);
+      };
+      throwIfCallerAborted();
 
-      const searches = await mapPool(subQueries, SEARCH_CONCURRENCY, (sq) =>
-        runSearch({
-          query: sq.text,
-          numResults: 10,
-          engine: "auto",
-          domains: params.domains,
-          excludeDomains: params.excludeDomains,
-          recency: params.recency,
-          signal: searchController.signal,
-        }),
-      );
+      // One shared abort signal for the whole search phase: the caller's
+      // signal, plus the search-phase deadline. It is passed into searchWeb
+      // together with the remaining phase budget as `chainBudgetMs`, which
+      // overrides search_web's default 25-second chain budget (web-search.ts);
+      // the per-Engine 8s budget still applies inside the chain. Engine
+      // cooldown state lives in the shared in-memory module state
+      // (engines/state.ts), so sub-queries through searchWeb share it.
+      const searchController = new AbortController();
+      const onCallerAbortSearch = () => searchController.abort();
+      signal?.addEventListener("abort", onCallerAbortSearch, { once: true });
+      const searchTimer = setTimeout(() => searchController.abort(), searchPhaseEndMs);
+
+      const noAnswerSearch = (query: string) => ({
+        payload: {
+          query,
+          engine: null,
+          results: [],
+          fallbacks: [],
+          tried: [],
+          filters: { domains: "none" as const, recency: "none" as const },
+          provenance: "untrusted_web_data" as const,
+        },
+        isError: true,
+      });
+      let searchesDone = 0;
+      emitProgress(`searching 0/${subQueries.length}`);
+      const recordSearchDone = () => {
+        searchesDone++;
+        emitProgress(`searching ${searchesDone}/${subQueries.length}`);
+      };
+      const searches = await mapPool(subQueries, SEARCH_CONCURRENCY, async (sq) => {
+        if (searchController.signal.aborted) {
+          recordSearchDone();
+          return noAnswerSearch(sq.text);
+        }
+        try {
+          const result = await raceAbort(
+            runSearch({
+              query: sq.text,
+              numResults: 10,
+              engine: "auto",
+              domains: params.domains,
+              excludeDomains: params.excludeDomains,
+              recency: params.recency,
+              signal: searchController.signal,
+              chainBudgetMs: Math.max(0, searchPhaseEndMs - (now() - startedAt)),
+            }),
+            searchController.signal,
+          );
+          recordSearchDone();
+          return result;
+        } catch {
+          // Aborted by the phase deadline or the caller: this Sub-query got
+          // no answer from any Engine. A caller abort is re-thrown below.
+          recordSearchDone();
+          return noAnswerSearch(sq.text);
+        }
+      });
+      clearTimeout(searchTimer);
+      signal?.removeEventListener("abort", onCallerAbortSearch);
+      throwIfCallerAborted();
       const anySearchFailed = searches.some((s) => s.isError);
 
       // Page choice: merge by canonical URL, reciprocal-rank fusion across
@@ -628,12 +730,33 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
         if (isPdf) pdfCount++;
       }
 
-      const sourcesInOrder: CandidateSource[] = [];
+      // Indexed by attempted order; reads never started (85% cutoff) leave a
+      // hole and are reported as skipped instead.
+      const sourcesInOrder: (CandidateSource | undefined)[] = new Array(attempted.length);
       const chunks: Chunk[] = [];
       /** Full text of successfully read (non-thin) pages by candidate index, for the page cache. */
       const readPages = new Map<number, { requestedUrl: string; page: FullTextPage }>();
       let pagesRead = 0;
+      let readsStarted = 0;
+      let readingStoppedForTime = false;
 
+      // In-flight reads abort at 100% of the clock (or on host cancel); each
+      // read still has its own 10s deadline inside the read.
+      const readController = new AbortController();
+      let deadlineHit = false;
+      const onCallerAbortRead = () => readController.abort();
+      signal?.addEventListener("abort", onCallerAbortRead, { once: true });
+      const deadlineTimer = setTimeout(() => {
+        deadlineHit = true;
+        readController.abort();
+      }, clockMs);
+
+      let readsDone = 0;
+      emitProgress(`reading 0/${attempted.length}`);
+      const recordReadDone = () => {
+        readsDone++;
+        emitProgress(`reading ${readsDone}/${attempted.length}`);
+      };
       const readOutcomes = await mapPool(attempted, depthCfg.readConcurrency, async (result) => {
         const base: CandidateSource = {
           url: result.url,
@@ -643,45 +766,69 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
           date: result.date,
           domain: result.domain,
         };
+        if (now() - startedAt >= readPhaseEndMs) {
+          // No new reads start after 85% of the clock.
+          readingStoppedForTime = true;
+          recordReadDone();
+          return { base, page: undefined, notStarted: true };
+        }
+        readsStarted++;
         try {
-          const page = await runRead(result.url, {
-            isBlockedAddress: deps.isBlockedAddress,
-            timeoutMs: deps.pageTimeoutMs ?? PAGE_TIMEOUT_MS,
-            signal,
-          });
-          return { base, page };
+          const page = await raceAbort(
+            runRead(result.url, {
+              isBlockedAddress: deps.isBlockedAddress,
+              timeoutMs: deps.pageTimeoutMs ?? PAGE_TIMEOUT_MS,
+              signal: readController.signal,
+            }),
+            readController.signal,
+          );
+          recordReadDone();
+          return { base, page, notStarted: false };
         } catch (error) {
+          recordReadDone();
           base.status = "failed";
           base.reason =
-            error instanceof HttpStatusError
-              ? `HTTP ${error.status} for ${result.url}`
-              : messageOf(error);
-          return { base, page: undefined };
+            deadlineHit && !signal?.aborted
+              ? "aborted at the deadline"
+              : error instanceof HttpStatusError
+                ? `HTTP ${error.status} for ${result.url}`
+                : messageOf(error);
+          return { base, page: undefined, notStarted: false };
         }
       });
+      clearTimeout(deadlineTimer);
+      signal?.removeEventListener("abort", onCallerAbortRead);
+      throwIfCallerAborted();
       for (const [pageIndex, outcome] of readOutcomes.entries()) {
-        const { base, page } = outcome;
-        if (page === undefined) {
-          sourcesInOrder.push(base);
+        const { base, page, notStarted } = outcome;
+        if (notStarted) {
+          skippedResults.push({
+            url: base.url,
+            title: base.title,
+            reason: "reading stopped for time",
+          });
           continue;
         }
+        sourcesInOrder[pageIndex] = base;
+        if (page === undefined) continue;
         pagesRead++;
         const result = attempted[pageIndex];
         if (page.text.length < THIN_PAGE_CHARS) {
           // Thin page: the search snippet is the only candidate.
           base.status = "snippet";
           base.snippet = result.snippet;
-          sourcesInOrder.push(base);
           chunks.push(...chunkText(result.snippet, pageIndex, chunks.length, true));
         } else {
           base.title = page.title || base.title;
-          sourcesInOrder.push(base);
           readPages.set(pageIndex, { requestedUrl: result.url, page });
           chunks.push(...chunkText(page.text, pageIndex, chunks.length, false));
         }
       }
 
       // Rank candidate Passages with BM25 against the query only; array order is rank.
+      // Ranking runs on already-read pages only: no deadline extension past 100%.
+      throwIfCallerAborted();
+      emitProgress("ranking");
       const scores = bm25Scores(params.query, chunks);
       const topScore = scores.length > 0 ? Math.max(...scores) : 0;
       const ranked = chunks
@@ -721,6 +868,26 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
           hint: hintFor(fallback),
         });
       }
+      if (deadlineHit) {
+        allErrors.push({
+          engine: "deep_research",
+          kind: "network",
+          message: "the deadline hit before reading finished",
+        });
+      }
+
+      // `partial` (ADR 0007): set only when the deadline hit, reading stopped
+      // for time, or a Sub-query got no answer from any Engine. A Fallback, a
+      // single slow Engine/Provider timeout and individual blocked/oversize
+      // pages do NOT set it (they stay in errors[]/source statuses). The
+      // academic degraded-side case joins here with #115.
+      const partialReason = deadlineHit
+        ? "the deadline hit"
+        : readingStoppedForTime
+          ? "reading stopped for time"
+          : anySearchFailed
+            ? "a Sub-query got no answer from any Engine"
+            : undefined;
 
       const buildPayload = (passages: DeepPassage[], dropped: number): DeepResearchPayloadType => {
         // Number sources by their best Passage; failed sources follow.
@@ -744,7 +911,7 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
           });
         }
         for (const [idx, candidate] of sourcesInOrder.entries()) {
-          if (candidate.status !== "failed" || numbering.has(idx)) continue;
+          if (!candidate || candidate.status !== "failed" || numbering.has(idx)) continue;
           numbering.set(idx, next);
           orderedSources.push({
             number: next++,
@@ -771,18 +938,16 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
             count: skippedResults.length,
             examples: skippedResults.slice(0, MAX_SKIPPED_EXAMPLES),
           },
-          partial: anySearchFailed,
-          ...(anySearchFailed
-            ? { partialReason: "a Sub-query got no answer from any Engine" }
-            : {}),
+          partial: partialReason !== undefined,
+          ...(partialReason !== undefined ? { partialReason } : {}),
           errors: allErrors.slice(0, MAX_ERRORS_LISTED),
           errorCount: allErrors.length,
           stats: {
             subQueries: subQueries.length,
-            pagesAttempted: attempted.length,
+            pagesAttempted: readsStarted,
             pagesRead,
             passages: renumbered.length,
-            durationMs: Date.now() - startedAt,
+            durationMs: now() - startedAt,
           },
           truncated: dropped > 0,
           droppedPassages: dropped,
@@ -805,7 +970,7 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
       // maxChars bounds the Rendering; the Payload is never larger. Drop lowest-ranked whole.
       let current = kept;
       let payload = buildPayload(toPassages(current), 0);
-      const secondsNow = () => ((Date.now() - startedAt) / 1000).toFixed(1);
+      const secondsNow = () => ((now() - startedAt) / 1000).toFixed(1);
       while (
         current.length > 0 &&
         (renderDigest(payload, secondsNow(), false).length > maxChars ||
@@ -829,15 +994,20 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
       }
 
       const gathered = payload.passages.length > 0;
+      const startedSources = sourcesInOrder.filter((s) => s !== undefined);
       const failedSomething =
         anySearchFailed ||
-        (attempted.length > 0 && sourcesInOrder.every((s) => s.status === "failed"));
+        deadlineHit ||
+        readingStoppedForTime ||
+        (readsStarted > 0 &&
+          startedSources.length > 0 &&
+          startedSources.every((s) => s.status === "failed"));
       const isError = !gathered && failedSomething;
 
       // Refresh stats seconds-sensitive fields after any dropping.
       payload = {
         ...payload,
-        stats: { ...payload.stats, durationMs: Date.now() - startedAt },
+        stats: { ...payload.stats, durationMs: now() - startedAt },
       };
 
       return {
