@@ -134,6 +134,15 @@ describe("detectIdentifier", () => {
       { type: "garuda", value: "3371289" },
     ],
     ["https://example.com/some/paper", { type: "url", value: "https://example.com/some/paper" }],
+    ["https://ieeexplore.ieee.org/document/10123456", { type: "ieee", value: "10123456" }],
+    [
+      "http://ieeexplore.ieee.org/document/10123456?arnumber=10123456",
+      { type: "ieee", value: "10123456" },
+    ],
+    ["https://ieeexplore.ieee.org/document/10123456/keywords", { type: "ieee", value: "10123456" }],
+    ["ieee:10123456", { type: "ieee", value: "10123456" }],
+    // Unprefixed digits stay GARUDA: an 8-digit IEEE-shaped number must not hijack GARUDA ids.
+    ["10123456", { type: "garuda", value: "10123456" }],
   ])("detects %s", (input, expected) => {
     expect(detectIdentifier(input)).toEqual(expected);
   });
@@ -477,6 +486,108 @@ describe("paper_detail tool", () => {
     expect(result.isError).not.toBe(true);
     expect(result.structuredContent!.paper.arxivId).toBe("cs/0701001");
     expect(result.structuredContent!.paper.title).toBe("Legacy arXiv paper");
+  });
+
+  it("resolves an IEEE document URL from the embedded metadata blob", async () => {
+    const metadata = {
+      articleTitle: "Deep Learning for Indonesian Text Classification",
+      authors: [{ preferredName: "Budi Santoso" }, { preferredName: "Siti Rahmawati" }, {}],
+      publicationTitle: "IEEE Access",
+      publicationYear: 2023,
+      doi: "10.1109/ACCESS.2023.10123456",
+      abstract: 'We evaluate {models} for "Indonesian" text classification.',
+      articleNumber: "10123456",
+    };
+    const page = `<html><head><script>xplGlobal.document.metadata = ${JSON.stringify(metadata)};</script></head></html>`;
+    stubFetch([[/ieeexplore\.ieee\.org\/document\/10123456/, page]]);
+
+    const result = await paperDetailTool.execute("call-1", {
+      id: "https://ieeexplore.ieee.org/document/10123456",
+    });
+    const paper = result.structuredContent!.paper;
+
+    expect(result.isError).not.toBe(true);
+    expect(paper.title).toBe("Deep Learning for Indonesian Text Classification");
+    expect(paper.authors).toEqual(["Budi Santoso", "Siti Rahmawati"]);
+    expect(paper.venue).toBe("IEEE Access");
+    expect(paper.year).toBe(2023);
+    expect(paper.doi).toBe("10.1109/ACCESS.2023.10123456");
+    expect(paper.abstract).toBe('We evaluate {models} for "Indonesian" text classification.');
+    expect(paper.url).toBe("https://ieeexplore.ieee.org/document/10123456");
+    expect(paper.providers).toContain("ieee");
+    expect(Value.Check(paperDetailTool.outputSchema, result.structuredContent)).toBe(true);
+  });
+
+  it("resolves a bare IEEE article number given as ieee:<number>", async () => {
+    const metadata = {
+      articleTitle: "IEEE Prefix Title",
+      authors: ["Jane Doe"],
+      publicationTitle: "IEEE Access",
+      publicationYear: 2024,
+      doi: "10.1109/ACCESS.2024.7654321",
+      abstract: "Abstract via prefixed article number.",
+      articleNumber: "7654321",
+    };
+    const { calls } = stubFetch([
+      [
+        /ieeexplore\.ieee\.org\/document\/7654321/,
+        `<script>xplGlobal.document.metadata = ${JSON.stringify(metadata)};</script>`,
+      ],
+    ]);
+
+    const result = await paperDetailTool.execute("call-1", { id: "ieee:7654321" });
+
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent!.paper.title).toBe("IEEE Prefix Title");
+    expect(result.structuredContent!.paper.abstract).toBe("Abstract via prefixed article number.");
+    expect(result.structuredContent!.paper.providers).toContain("ieee");
+    expect(calls[0]).toContain("ieeexplore.ieee.org/document/7654321");
+  });
+
+  it("fails with an IEEE-named error when the page has no metadata blob", async () => {
+    stubFetch([[/ieeexplore\.ieee\.org\/document\//, "<html><body>changed page</body></html>"]]);
+
+    const result = await paperDetailTool.execute("call-1", {
+      id: "https://ieeexplore.ieee.org/document/10123456",
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toBeUndefined();
+    expect(result.content[0].text).toContain("IEEE");
+    expect(result.content[0].text).toContain("xplGlobal.document.metadata");
+  });
+
+  it("fails with an IEEE-named error for a truncated metadata blob", async () => {
+    const page = `<script>xplGlobal.document.metadata = {"articleTitle": "T", "abstract": "unclosed`;
+    stubFetch([[/ieeexplore\.ieee\.org\/document\//, page]]);
+
+    const result = await paperDetailTool.execute("call-1", {
+      id: "https://ieeexplore.ieee.org/document/10123456",
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toBeUndefined();
+    expect(result.content[0].text).toContain("IEEE");
+  });
+
+  it("fails with an IEEE-named error when metadata has no usable title or abstract", async () => {
+    for (const metadata of [
+      { abstract: "Only an abstract.", articleNumber: "10123456" },
+      { articleTitle: "Only a title.", articleNumber: "10123456" },
+    ]) {
+      stubFetch([
+        [
+          /ieeexplore\.ieee\.org\/document\//,
+          `<script>xplGlobal.document.metadata = ${JSON.stringify(metadata)};</script>`,
+        ],
+      ]);
+      const result = await paperDetailTool.execute("call-1", {
+        id: "https://ieeexplore.ieee.org/document/10123456",
+      });
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toBeUndefined();
+      expect(result.content[0].text).toContain("IEEE");
+    }
   });
 
   it("reports every provider outcome when all lookups are empty", async () => {

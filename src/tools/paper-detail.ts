@@ -12,6 +12,7 @@ import {
   garudaDetailUrl,
   type GarudaDetail,
 } from "../providers/garuda-detail.js";
+import { fetchIeeeDetail } from "../providers/ieee-detail.js";
 import { renderPapers } from "../render.js";
 
 const S2_FIELDS = "title,abstract,url,year,venue,authors,externalIds,openAccessPdf";
@@ -193,7 +194,19 @@ export async function resolvePaperDetail(
     return collected;
   };
 
-  if (identifier.type === "garuda") {
+  if (identifier.type === "ieee") {
+    let ieeePaper: Paper;
+    try {
+      ieeePaper = await fetchIeeeDetail(identifier.value);
+    } catch (error) {
+      throw new Error(`IEEE lookup failed: ${messageOf(error)}`);
+    }
+    groups.push({ provider: "ieee", papers: [ieeePaper] });
+    // Enrich by DOI like GARUDA; the IEEE record stays authoritative.
+    if (ieeePaper.doi) {
+      await collect(doiLookups(ieeePaper.doi), matchesDoi(ieeePaper.doi), `DOI ${ieeePaper.doi}`);
+    }
+  } else if (identifier.type === "garuda") {
     const detailUrl = identifier.value;
     let detail: GarudaDetail;
     try {
@@ -287,6 +300,16 @@ export async function resolvePaperDetail(
     }
     return { paper, errors };
   }
+  if (identifier.type === "ieee") {
+    // IEEE detail is authoritative; DOI enrichment must not displace it.
+    const paper = papers.find((candidate) => candidate.providers.includes("ieee"));
+    if (!paper) {
+      throw new Error(
+        `No matching record for IEEE article ${identifier.value} (${outcomeSummary})`,
+      );
+    }
+    return { paper, errors };
+  }
   throw new Error(`No paper found for ${id} (${outcomeSummary})`);
 }
 
@@ -294,12 +317,15 @@ export const paperDetailTool = {
   name: "paper_detail",
   label: "Paper Detail",
   description:
-    "Resolve one identifier — a DOI, arXiv id, GARUDA id/URL, or a paper URL — to a complete record. " +
+    "Resolve one identifier — a DOI, arXiv id, GARUDA id/URL, IEEE article number/URL, or a paper URL — to a complete record. " +
     "Fans out across Crossref, OpenAlex, Semantic Scholar (and arXiv for arXiv ids), merges fields by " +
     "provider quality, and returns the full untruncated abstract.",
-  promptSnippet: "Resolve a DOI, arXiv id, GARUDA id/URL, or paper URL to a full paper record",
+  promptSnippet:
+    "Resolve a DOI, arXiv id, GARUDA id/URL, IEEE article number/URL, or paper URL to a full paper record",
   parameters: Type.Object({
-    id: Type.String({ description: "DOI, arXiv id, GARUDA id/URL, or a URL to resolve." }),
+    id: Type.String({
+      description: "DOI, arXiv id, GARUDA id/URL, IEEE article number/URL, or a URL to resolve.",
+    }),
   }),
   outputSchema: Type.Object({
     paper: Paper,
