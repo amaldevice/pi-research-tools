@@ -30,10 +30,10 @@ export interface WebEngine {
   search: (request: EngineSearchRequest) => Promise<WebResult[]>;
 }
 
-const ENGINE_TIMEOUT_MS = 8000;
 const SNIPPET_MAX_CHARS = 600;
 
-function retryAfterMs(response: Response): number | undefined {
+/** `Retry-After` as milliseconds: seconds, or an HTTP date. Shared by Engine adapters. */
+export function parseRetryAfterMs(response: Response): number | undefined {
   const raw = response.headers.get("retry-after")?.trim();
   if (!raw) return undefined;
   const seconds = Number(raw);
@@ -79,8 +79,6 @@ function publishedDateOf(result: Record<string, unknown>): string | undefined {
 
 async function exaSearch(request: EngineSearchRequest): Promise<WebResult[]> {
   const apiKey = process.env.EXA_API_KEY;
-  const timeoutSignal = AbortSignal.timeout(ENGINE_TIMEOUT_MS);
-  const signal = request.signal ? AbortSignal.any([request.signal, timeoutSignal]) : timeoutSignal;
 
   let response: Response;
   try {
@@ -88,7 +86,7 @@ async function exaSearch(request: EngineSearchRequest): Promise<WebResult[]> {
       method: "POST",
       headers: { "content-type": "application/json", "x-api-key": apiKey ?? "" },
       body: JSON.stringify({ query: request.query, numResults: request.numResults }),
-      signal,
+      signal: request.signal,
     });
   } catch (error) {
     throw new EngineFailure(
@@ -104,7 +102,7 @@ async function exaSearch(request: EngineSearchRequest): Promise<WebResult[]> {
       "exa",
       kindForStatus(response.status),
       errorMessage(body, response.status),
-      retryAfterMs(response),
+      parseRetryAfterMs(response),
     );
   }
 

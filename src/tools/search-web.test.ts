@@ -1,6 +1,7 @@
 import { Value } from "typebox/value";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { searchWebTool } from "./search-web.js";
+import { resetEngineState } from "../web-search.js";
 import registerExtension from "../index.js";
 
 function exaResponse(results: unknown[], status = 200) {
@@ -14,10 +15,13 @@ function stubExa(results: unknown[]) {
   const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => exaResponse(results));
   vi.stubGlobal("fetch", fetchMock);
   vi.stubEnv("EXA_API_KEY", "test-key");
+  // #64 adds Tavily second in `auto`; these #62 tests stay Exa-only by leaving it keyless.
+  vi.stubEnv("TAVILY_API_KEY", "");
   return fetchMock;
 }
 
 afterEach(() => {
+  resetEngineState();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
@@ -110,8 +114,9 @@ describe("search_web with Exa", () => {
       vi.fn(async () => new Response(JSON.stringify({ error: "boom", tag: "X" }), { status })),
     );
     vi.stubEnv("EXA_API_KEY", "test-key");
+    vi.stubEnv("TAVILY_API_KEY", "");
 
-    const result = await searchWebTool.execute("c", { query: "q" });
+    const result = await searchWebTool.execute("c", { query: "q", engine: "exa" });
 
     expect(result.isError).toBe(true);
     expect(Value.Check(searchWebTool.outputSchema, result.structuredContent)).toBe(true);
@@ -129,8 +134,9 @@ describe("search_web with Exa", () => {
       }),
     );
     vi.stubEnv("EXA_API_KEY", "test-key");
+    vi.stubEnv("TAVILY_API_KEY", "");
 
-    const result = await searchWebTool.execute("c", { query: "q" });
+    const result = await searchWebTool.execute("c", { query: "q", engine: "exa" });
 
     expect(result.isError).toBe(true);
     expect(result.structuredContent?.fallbacks[0]).toMatchObject({
@@ -143,8 +149,9 @@ describe("search_web with Exa", () => {
     const fetchMock = vi.fn(async () => exaResponse([]));
     vi.stubGlobal("fetch", fetchMock);
     vi.stubEnv("EXA_API_KEY", "");
+    vi.stubEnv("TAVILY_API_KEY", "");
 
-    const result = await searchWebTool.execute("c", { query: "q" });
+    const result = await searchWebTool.execute("c", { query: "q", engine: "exa" });
 
     expect(fetchMock).not.toHaveBeenCalled();
     expect(result.isError).toBe(true);

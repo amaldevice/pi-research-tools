@@ -1,5 +1,8 @@
 import { AUTO_ENGINE_NAMES, EngineFailure, engineByName } from "./engines/registry.js";
+import { applyEngineFailure, engineState } from "./engines/state.js";
 import type { FallbackEntry, WebSearchPayload } from "./types.js";
+
+export { resetEngineState, transitionForKind } from "./engines/state.js";
 
 export interface WebSearchParams {
   query: string;
@@ -10,6 +13,8 @@ export interface WebSearchParams {
 
 const DEFAULT_NUM_RESULTS = 10;
 const MAX_NUM_RESULTS = 20;
+const ENGINE_BUDGET_MS = 8_000;
+const CHAIN_BUDGET_MS = 25_000;
 
 function clampNumResults(value: number | undefined): number {
   if (value === undefined || !Number.isFinite(value)) return DEFAULT_NUM_RESULTS;
@@ -17,9 +22,12 @@ function clampNumResults(value: number | undefined): number {
 }
 
 /**
- * Ask one Engine at a time. #62 registers only Exa, so today this is a single
- * Engine; the loop, Payload, and Fallback entries are the shape the fallback
- * chain (#64) extends with more Engines and per-Engine state.
+ * Ask one Engine at a time in registry order (ADR 0004): skip `no_key`,
+ * `cooling_down`, and `disabled_for_session` Engines in `auto`; a named
+ * Engine gets no Fallback, ignores `cooling_down`, and is refused only for
+ * `no_key`/`disabled_for_session`. Each Engine gets 8s and the chain 25s,
+ * covering the body read; a user cancel stops the whole chain, an Engine
+ * timeout moves on. State is in memory; env vars are read on every call.
  */
 export async function searchWeb(params: WebSearchParams): Promise<{
   payload: WebSearchPayload;
@@ -28,6 +36,7 @@ export async function searchWeb(params: WebSearchParams): Promise<{
   const numResults = clampNumResults(params.numResults);
   const named = params.engine && params.engine !== "auto" ? params.engine : undefined;
   const candidates = named ? [named] : [...AUTO_ENGINE_NAMES];
+  const startedAt = Date.now();
 
   const payload: WebSearchPayload = {
     query: params.query,
@@ -39,7 +48,14 @@ export async function searchWeb(params: WebSearchParams): Promise<{
     provenance: "untrusted_web_data",
   };
 
+  if (params.signal?.aborted) return { payload, isError: true };
+
+  let emptyAnswerer: string | undefined;
+
   for (const name of candidates) {
+    if (params.signal?.aborted) return { payload, isError: true };
+    if (Date.now() - startedAt >= CHAIN_BUDGET_MS) break;
+
     const engine = engineByName(name);
     if (!engine) {
       payload.fallbacks.push({
@@ -49,7 +65,6 @@ export async function searchWeb(params: WebSearchParams): Promise<{
       } satisfies FallbackEntry);
       continue;
     }
-    payload.tried.push(name);
 
     const key = engine.envVar ? process.env[engine.envVar]?.trim() : undefined;
     if (engine.envVar && !key) {
@@ -61,27 +76,93 @@ export async function searchWeb(params: WebSearchParams): Promise<{
       continue;
     }
 
+    const state = engineState(name);
+    if (state?.state === "disabled_for_session") {
+      payload.fallbacks.push({
+        engine: name,
+        kind: state.kind,
+        message: `${name} is disabled_for_session (${state.kind}): ${state.message}`,
+      });
+      continue;
+    }
+    if (state?.state === "cooling_down" && !named) {
+      payload.fallbacks.push({
+        engine: name,
+        kind: state.kind,
+        message: `${name} is cooling_down (${state.kind}) until ${new Date(state.until ?? 0).toISOString()}: ${state.message}`,
+      });
+      continue;
+    }
+
+    payload.tried.push(name);
+
+    const budgetMs = Math.min(
+      ENGINE_BUDGET_MS,
+      Math.max(0, CHAIN_BUDGET_MS - (Date.now() - startedAt)),
+    );
+    const controller = new AbortController();
+    let timedOut = false;
+    let cancelled = false;
+    const onUserAbort = () => {
+      cancelled = true;
+      controller.abort();
+    };
+    if (params.signal?.aborted) return { payload, isError: true };
+    params.signal?.addEventListener("abort", onUserAbort, { once: true });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, budgetMs);
+    const aborted = new Promise<never>((_resolve, reject) => {
+      controller.signal.addEventListener(
+        "abort",
+        () => reject(new Error("aborted")),
+        { once: true },
+      );
+    });
+
     try {
-      const results = await engine.search({
+      const searchPromise = engine.search({
         query: params.query,
         numResults,
-        signal: params.signal,
+        signal: controller.signal,
       });
-      payload.engine = name;
-      payload.results = results;
-      return { payload, isError: false };
-    } catch (error) {
-      if (error instanceof EngineFailure) {
-        payload.fallbacks.push({ engine: name, kind: error.kind, message: error.message });
-      } else {
-        payload.fallbacks.push({
-          engine: name,
-          kind: "network",
-          message: error instanceof Error ? error.message : String(error),
-        });
+      // An attempt that lost the race may settle later; that is never unhandled.
+      searchPromise.catch(() => {});
+      const results = await Promise.race([searchPromise, aborted]);
+      clearTimeout(timer);
+      params.signal?.removeEventListener("abort", onUserAbort);
+
+      if (results.length > 0) {
+        payload.engine = name;
+        payload.results = results;
+        return { payload, isError: false };
       }
+      // Empty answer: move on, no state change, no Fallback entry.
+      emptyAnswerer = name;
+    } catch (error) {
+      clearTimeout(timer);
+      params.signal?.removeEventListener("abort", onUserAbort);
+      if (cancelled || params.signal?.aborted) return { payload, isError: true };
+
+      const failure = timedOut
+        ? new EngineFailure(name, "network", `${name} timed out after ${ENGINE_BUDGET_MS}ms`)
+        : error instanceof EngineFailure
+          ? error
+          : new EngineFailure(
+              name,
+              "network",
+              error instanceof Error ? error.message : String(error),
+            );
+      applyEngineFailure(name, failure.kind, failure.message, failure.retryAfterMs);
+      payload.fallbacks.push({ engine: name, kind: failure.kind, message: failure.message });
     }
   }
 
+  if (emptyAnswerer) {
+    payload.engine = emptyAnswerer;
+    payload.results = [];
+    return { payload, isError: false };
+  }
   return { payload, isError: true };
 }
