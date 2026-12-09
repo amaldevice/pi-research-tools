@@ -1,6 +1,9 @@
 import { extractHtmlToMarkdown } from "./html-markdown.js";
 import { MAX_BODY_BYTES, safeFetch, type BlockedAddressCheck } from "./http-client.js";
 
+/** Thin-page threshold (F10): under 200 extracted chars is a thin page. */
+export const THIN_PAGE_CHARS = 200;
+
 /** PDF-specific caps (spec #60 pipeline step 5): 20 MB body, at most 100 pages. */
 export const MAX_PDF_BYTES = 20 * 1024 * 1024;
 export const MAX_PDF_PAGES = 100;

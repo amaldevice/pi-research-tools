@@ -5,9 +5,12 @@ import type { BlockedAddressCheck } from "../fetch/http-client.js";
 import { HttpStatusError } from "../fetch/http-client.js";
 import {
   readFullTextPage,
+  THIN_PAGE_CHARS,
   type FullTextPage,
   type ReadFullTextPageOptions,
 } from "../fetch/page-read.js";
+import { arxivKey, doiKey } from "../identifiers.js";
+import { resolveSources, type DeepSourceKind } from "../deep-sources.js";
 import { canonicalUrlKey } from "../engines/shared.js";
 import { sharedPageCache, type PageCache } from "../fetch/page-cache.js";
 import { UNTRUSTED_WEB_BANNER, hintFor } from "../render.js";
@@ -24,14 +27,19 @@ import { academicSearch, mergePapers, type ProviderPapers } from "../search.js";
 import type { AcademicSearchPayload, Paper } from "../types.js";
 import { recencyCutoff } from "../engines/filters.js";
 import { messageOf } from "../errors.js";
-import { expandQuestion, feedbackSubQueries, type SubQueryDraft } from "./deep-expansion.js";
+import {
+  expandQuestion,
+  feedbackSubQueries,
+  type DeepDepth,
+  type SubQueryDraft,
+} from "./deep-expansion.js";
 
 export type { DeepResearchPayloadType as DeepResearchPayload };
+export type { DeepDepth, DeepSourceKind };
+export { resolveSources };
 
 export const DEEP_DEFAULT_MAX_CHARS = 8_000;
 export const DEEP_MAX_MAX_CHARS = 30_000;
-/** Thin-page threshold mirrors fetch_page's definition (under 200 extracted chars). */
-const THIN_PAGE_CHARS = 200;
 const PAGE_TIMEOUT_MS = 10_000;
 /** Reciprocal-rank fusion constant (standard RRF k=60; not specified by ADR 0007). */
 const RRF_K = 60;
@@ -39,39 +47,6 @@ const RRF_K = 60;
 const SEARCH_CONCURRENCY = 3;
 const MAX_HOST_PAGES = 2;
 const MAX_CALLER_QUERIES = 8;
-
-export type DeepDepth = "quick" | "standard" | "deep";
-
-/** Which source kinds a Digest draws from (`sources` param; travels as Payload `sourceKinds`). */
-export type DeepSourceKind = "web" | "academic";
-
-/**
- * Normalize the `sources` param: an array of "web"/"academic", a comma string
- * ("web,academic", as the CLI passes), or "both". Default is both. Returns
- * null for an unknown or empty selection (a config error, mirroring `queries`).
- */
-export function resolveSources(value: unknown): DeepSourceKind[] | null {
-  if (value === undefined || value === null) return ["web", "academic"];
-  if (typeof value !== "string" && !Array.isArray(value)) return null;
-  const tokens: string[] =
-    typeof value === "string"
-      ? value.split(",")
-      : value.map((v) => (typeof v === "string" ? v : ""));
-  const kinds = new Set<DeepSourceKind>();
-  for (const raw of tokens) {
-    const token = raw.trim().toLowerCase();
-    if (token === "both") {
-      kinds.add("web");
-      kinds.add("academic");
-    } else if (token === "web" || token === "academic") {
-      kinds.add(token);
-    } else {
-      return null;
-    }
-  }
-  if (kinds.size === 0) return null;
-  return ["web", "academic"].filter((k) => kinds.has(k as DeepSourceKind)) as DeepSourceKind[];
-}
 
 /**
  * The depth table (#107 Pipeline, #111): mechanical Sub-query cap, pages read,
@@ -406,6 +381,9 @@ function chunkText(
   return chunks;
 }
 
+// BM25/shingle tokenize (F10): deliberately NOT deep-expansion's `tokensOf` —
+// this splits hyphen/underscore-joined words into separate terms, while
+// `tokensOf` keeps them joined. Semantics differ, so both stay.
 function tokenize(text: string): string[] {
   return text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
 }
@@ -476,20 +454,11 @@ interface CandidateSource {
 
 type AnySearchResult = Awaited<ReturnType<typeof searchWeb>>;
 
-/** Normalized DOI key shared with search.ts `paperKeys` (lowercase, no doi.org prefix). */
-function doiKey(doi: string): string {
-  return doi
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\/(dx\.)?doi\.org\//, "");
-}
-
-/** Normalized arXiv id key (lowercase, version suffix stripped), as in search.ts. */
-function arxivKey(id: string): string {
-  return id.trim().toLowerCase().replace(/v\d+$/, "");
-}
-
-/** Extract identifiers a web URL may carry: an arXiv id or a DOI in its path. */
+/**
+ * Extract identifiers a web URL may carry: an arXiv id or a DOI in its path.
+ * Patterns stay local (F9): identifiers.ts detects whole-input identifiers,
+ * while this extracts ids embedded in URL paths — not cleanly reusable there.
+ */
 function identifiersInUrl(url: string): { doi?: string; arxivId?: string } {
   let path = url;
   try {
@@ -678,9 +647,25 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
       },
       signal?: AbortSignal,
       onUpdate?: AgentToolUpdateCallback<Record<string, never>>,
+      // MCP transport passes the arrival-anchored clamp deadline here (F2) as a
+      // number; pi passes its ExtensionContext in this slot instead, so this is
+      // `unknown` and narrowed below — unset on pi/CLI surfaces, where
+      // `deps.maxWallMs`/the depth clock apply.
+      clampDeadline?: unknown,
     ) {
       const now = deps.now ?? Date.now;
       const startedAt = now();
+      // Filters this call requested, in WebSearchFilters shape (F4): used when
+      // no web search ran (academic-only) so the Payload never lies "none".
+      // Domain/recency are enforced client-side here (recency on Papers by
+      // year), hence "client" when requested.
+      const paramFilters = {
+        domains:
+          (params.domains?.length ?? 0) > 0 || (params.excludeDomains?.length ?? 0) > 0
+            ? ("client" as const)
+            : ("none" as const),
+        recency: params.recency ? ("client" as const) : ("none" as const),
+      };
       const maxChars = effectiveMaxChars(params.maxChars);
       const depthName: DeepDepth =
         params.depth && params.depth in DEEP_DEPTHS ? params.depth : "standard";
@@ -726,7 +711,7 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
           },
           truncated: false,
           droppedPassages: 0,
-          filters: { domains: "none", recency: "none" },
+          filters: paramFilters,
           provenance: "untrusted_web_data",
         };
         const seconds = ((now() - startedAt) / 1000).toFixed(1);
@@ -767,7 +752,7 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
           },
           truncated: false,
           droppedPassages: 0,
-          filters: { domains: "none", recency: "none" },
+          filters: paramFilters,
           provenance: "untrusted_web_data",
         };
         const seconds = ((now() - startedAt) / 1000).toFixed(1);
@@ -795,13 +780,24 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
       // the wall clock, no new reads start after 85%, and at 100% in-flight
       // reads abort and the Digest returns with what was gathered. Ranking
       // after that runs on already-read pages only, with no extension.
-      const capMs = deps.maxWallMs?.();
+      // F1: every phase time is anchored at execute-entry `startedAt` (absolute),
+      // so a slow search phase eats into the same clock instead of extending it.
+      // F2: an MCP clamp deadline yields only the REMAINING budget from here, so
+      // executeStart+remaining lands exactly on the arrival-anchored deadline.
+      const clampRemaining =
+        typeof clampDeadline === "number" && Number.isFinite(clampDeadline)
+          ? clampDeadline - startedAt
+          : undefined;
+      const capMs = clampRemaining ?? deps.maxWallMs?.();
       const clockMs =
         typeof capMs === "number" && Number.isFinite(capMs) && capMs > 0
           ? Math.min(depthCfg.wallClockMs, capMs)
-          : depthCfg.wallClockMs;
-      const searchPhaseEndMs = clockMs * 0.35;
-      const readPhaseEndMs = clockMs * 0.85;
+          : clampRemaining !== undefined
+            ? 0
+            : depthCfg.wallClockMs;
+      const searchDeadlineAt = startedAt + clockMs * 0.35;
+      const readStopAt = startedAt + clockMs * 0.85;
+      const deadlineAt = startedAt + clockMs;
       const emitProgress = (text: string) => {
         try {
           onUpdate?.({ content: [{ type: "text", text }], details: {} });
@@ -824,7 +820,23 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
       const searchController = new AbortController();
       const onCallerAbortSearch = () => searchController.abort();
       signal?.addEventListener("abort", onCallerAbortSearch, { once: true });
-      const searchTimer = setTimeout(() => searchController.abort(), searchPhaseEndMs);
+      const searchTimer = setTimeout(
+        () => searchController.abort(),
+        Math.max(0, searchDeadlineAt - now()),
+      );
+      // Read controller + 100% deadline timer are created NOW (F1), anchored at
+      // call start — not after the searches with a fresh full clock.
+      const readController = new AbortController();
+      let deadlineHit = false;
+      const onCallerAbortRead = () => readController.abort();
+      signal?.addEventListener("abort", onCallerAbortRead, { once: true });
+      const deadlineTimer = setTimeout(
+        () => {
+          deadlineHit = true;
+          readController.abort();
+        },
+        Math.max(0, deadlineAt - now()),
+      );
 
       const noAnswerSearch = (query: string) => ({
         payload: {
@@ -860,7 +872,7 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
                 excludeDomains: params.excludeDomains,
                 recency: params.recency,
                 signal: searchController.signal,
-                chainBudgetMs: Math.max(0, searchPhaseEndMs - (now() - startedAt)),
+                chainBudgetMs: Math.max(0, searchDeadlineAt - now()),
               }),
               searchController.signal,
             );
@@ -959,7 +971,11 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
         : [];
       // Degraded academic side (#115): a call threw, or fewer than 3 Providers
       // answered AND fewer than 3 Papers came back. One Provider timing out
-      // (others answered) does not degrade the side.
+      // (others answered) does not degrade the side. Note (F5): Payload
+      // `providers` means "answered with at least one Paper" (types.ts), so a
+      // Provider answering empty is indistinguishable from one never answering
+      // — acceptable under the current payload contract; do not change
+      // academicSearch payload semantics to fix this.
       const academicDegraded =
         includeAcademic &&
         (academicThrew || (academicProvidersAnswered.size < 3 && dedupedPapers.length < 3));
@@ -1084,17 +1100,9 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
       let readsStarted = 0;
       let readingStoppedForTime = false;
 
-      // In-flight reads abort at 100% of the clock (or on host cancel); each
-      // read still has its own 10s deadline inside the read.
-      const readController = new AbortController();
-      let deadlineHit = false;
-      const onCallerAbortRead = () => readController.abort();
-      signal?.addEventListener("abort", onCallerAbortRead, { once: true });
-      const deadlineTimer = setTimeout(() => {
-        deadlineHit = true;
-        readController.abort();
-      }, clockMs);
-
+      // In-flight reads abort at 100% of the clock via the deadline timer
+      // created at call start (F1 above); each read still has its own 10s
+      // deadline inside the read.
       let readsDone = 0;
       emitProgress(`reading 0/${attempted.length}`);
       const recordReadDone = () => {
@@ -1111,7 +1119,7 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
           date: result.date,
           domain: result.domain,
         };
-        if (now() - startedAt >= readPhaseEndMs) {
+        if (now() >= readStopAt) {
           // No new reads start after 85% of the clock.
           readingStoppedForTime = true;
           recordReadDone();
@@ -1220,10 +1228,20 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
       // kinds have candidate Passages; a single present kind may take all 12.
       // The per-domain cap applies to web only (a Paper has no domain cap;
       // the per-page cap still applies to its abstract source).
-      const kindsPresent = new Set(
-        ranked.map((item) => sourcesInOrder[item.chunk.pageIndex]?.kind ?? "web"),
-      );
-      const bothKindsPresent = kindsPresent.has("web") && kindsPresent.has("academic");
+      // F6: kinds present is judged on near-dup SURVIVORS (greedy pass below,
+      // caps ignored), not pre-dedup candidates — academic candidates all
+      // removed as near-duplicates must not cap web at 6.
+      const survivorKinds = new Set<DeepSourceKind>();
+      {
+        const survivorShingles: Set<string>[] = [];
+        for (const item of ranked) {
+          const itemShingles = shingles(item.chunk.text);
+          if (survivorShingles.some((s) => jaccard(itemShingles, s) >= NEAR_DUP_JACCARD)) continue;
+          survivorShingles.push(itemShingles);
+          survivorKinds.add(sourcesInOrder[item.chunk.pageIndex]?.kind ?? "web");
+        }
+      }
+      const bothKindsPresent = survivorKinds.has("web") && survivorKinds.has("academic");
       const keptShingles: Set<string>[] = [];
       const kept: typeof ranked = [];
       const perPage = new Map<number, number>();
@@ -1363,7 +1381,7 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
           },
           truncated: dropped > 0,
           droppedPassages: dropped,
-          filters: searches[0]?.payload.filters ?? { domains: "none", recency: "none" },
+          filters: searches[0]?.payload.filters ?? paramFilters,
           provenance: "untrusted_web_data",
         };
       };
@@ -1379,21 +1397,44 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
           };
         });
 
-      // maxChars bounds the Rendering; the Payload is never larger. Drop lowest-ranked whole.
+      // F5: a degraded academic side counts as a failure for the outcome, so
+      // academic-only degraded+empty is an error (partialReason still set).
+      const startedSources = sourcesInOrder.filter(
+        (s): s is CandidateSource => s !== undefined && s.kind === "web",
+      );
+      const failedSomething =
+        anySearchFailed ||
+        academicThrew ||
+        academicDegraded ||
+        deadlineHit ||
+        readingStoppedForTime ||
+        (readsStarted > 0 &&
+          startedSources.length > 0 &&
+          startedSources.every((s) => s.status === "failed"));
+      const isErrorFor = (passageCount: number) => passageCount === 0 && failedSomething;
+
+      // maxChars bounds the Rendering; the Payload is never larger. Drop
+      // lowest-ranked whole. F7: stats.durationMs (and the seconds string) are
+      // refreshed BEFORE the cap check on every pass, and the checked text is
+      // the returned text — a refreshed duration gaining a digit (999→1000ms)
+      // can therefore never push the final result over the cap unchecked.
       let current = kept;
       let payload = buildPayload(toPassages(current), 0);
-      const secondsNow = () => ((now() - startedAt) / 1000).toFixed(1);
-      while (
-        current.length > 0 &&
-        (renderDigest(payload, secondsNow(), false, renderOpts).length > maxChars ||
-          JSON.stringify(payload).length > maxChars)
-      ) {
+      let finalText = "";
+      for (;;) {
+        payload = {
+          ...payload,
+          stats: { ...payload.stats, durationMs: now() - startedAt },
+        };
+        const seconds = ((now() - startedAt) / 1000).toFixed(1);
+        const isError = isErrorFor(payload.passages.length);
+        finalText = renderDigest(payload, seconds, isError, renderOpts);
+        const over = finalText.length > maxChars || JSON.stringify(payload).length > maxChars;
+        if (!over || current.length === 0) break;
         current = current.slice(0, -1);
         payload = buildPayload(toPassages(current), kept.length - current.length);
       }
-      if (current.length < kept.length) {
-        payload = buildPayload(toPassages(current), kept.length - current.length);
-      }
+      const isError = isErrorFor(payload.passages.length);
 
       // Page cache: only pages behind a RETURNED Passage (after the floor,
       // caps and the maxChars drop above) are stored, with their full text.
@@ -1405,30 +1446,8 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
         if (read) pageCache.put(read.requestedUrl, read.page);
       }
 
-      const gathered = payload.passages.length > 0;
-      const startedSources = sourcesInOrder.filter(
-        (s): s is CandidateSource => s !== undefined && s.kind === "web",
-      );
-      const failedSomething =
-        anySearchFailed ||
-        academicThrew ||
-        deadlineHit ||
-        readingStoppedForTime ||
-        (readsStarted > 0 &&
-          startedSources.length > 0 &&
-          startedSources.every((s) => s.status === "failed"));
-      const isError = !gathered && failedSomething;
-
-      // Refresh stats seconds-sensitive fields after any dropping.
-      payload = {
-        ...payload,
-        stats: { ...payload.stats, durationMs: now() - startedAt },
-      };
-
       return {
-        content: [
-          { type: "text" as const, text: renderDigest(payload, secondsNow(), isError, renderOpts) },
-        ],
+        content: [{ type: "text" as const, text: finalText }],
         structuredContent: payload,
         isError,
         details: {},

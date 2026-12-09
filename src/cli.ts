@@ -4,6 +4,7 @@
  * entrypoint that writes to stdout/stderr and sets the exit code.
  */
 import { WEB_ENGINE_NAMES } from "./engines/registry.js";
+import { resolveSources } from "./deep-sources.js";
 import { messageOf } from "./errors.js";
 
 export interface ToolResult {
@@ -188,29 +189,15 @@ function parseArgs(command: Command, spec: CmdSpec, tokens: string[]): Record<st
       }
       params[opt.key] = n;
     } else if (opt.kind === "sources") {
-      // `--sources web,academic` (or `both`): expand to the tool's kind array.
-      const kinds = new Set<string>();
-      for (const token of raw
-        .split(",")
-        .map((t) => t.trim().toLowerCase())
-        .filter(Boolean)) {
-        if (token === "both") {
-          kinds.add("web");
-          kinds.add("academic");
-        } else if (token === "web" || token === "academic") {
-          kinds.add(token);
-        } else {
-          throw new CliError(
-            `Invalid value '${raw}' for ${opt.flag} (expected web | academic | web,academic | both)`,
-          );
-        }
-      }
-      if (kinds.size === 0) {
+      // `--sources web,academic` (or `both`): shared token semantics with the
+      // tool via `resolveSources` (F8) — empty tokens are rejected, as in the tool.
+      const kinds = resolveSources(raw);
+      if (kinds === null) {
         throw new CliError(
           `Invalid value '${raw}' for ${opt.flag} (expected web | academic | web,academic | both)`,
         );
       }
-      params[opt.key] = ["web", "academic"].filter((k) => kinds.has(k));
+      params[opt.key] = kinds;
     } else if (opt.kind === "repeatable-string") {
       const list = (params[opt.key] as string[] | undefined) ?? [];
       list.push(raw);

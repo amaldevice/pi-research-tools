@@ -3,7 +3,7 @@ import { fail } from "../errors.js";
 import { UNTRUSTED_WEB_BANNER } from "../render.js";
 import { fetchViaBrowser, isBrowserAvailable, type HostResolver } from "../fetch/browser.js";
 import { HttpStatusError, type BlockedAddressCheck } from "../fetch/http-client.js";
-import { mediaTypeOf, readFullTextPage } from "../fetch/page-read.js";
+import { mediaTypeOf, readFullTextPage, THIN_PAGE_CHARS } from "../fetch/page-read.js";
 import { sharedPageCache, type PageCache } from "../fetch/page-cache.js";
 import { FetchPagePayload, type FetchPagePayload as FetchPagePayloadType } from "../types.js";
 
@@ -142,7 +142,7 @@ export function createFetchPageTool(deps: FetchPageDeps = {}) {
             contentType: mediaTypeOf(rendered.contentType),
             truncated: rendered.text.length > maxChars,
             totalChars: rendered.text.length,
-            thin: rendered.text.length < 200,
+            thin: rendered.text.length < THIN_PAGE_CHARS,
             strategy: "browser",
             provenance: "untrusted_web_data",
           };
@@ -167,7 +167,7 @@ export function createFetchPageTool(deps: FetchPageDeps = {}) {
           contentType: page.contentType,
           truncated: text.length > maxChars,
           totalChars: text.length,
-          thin: text.length < 200,
+          thin: text.length < THIN_PAGE_CHARS,
           strategy: "http",
           provenance: "untrusted_web_data",
         };

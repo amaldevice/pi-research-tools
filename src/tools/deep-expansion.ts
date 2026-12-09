@@ -13,7 +13,9 @@ export interface SubQueryDraft {
   round: 1 | 2;
 }
 
-export type ExpansionDepth = "quick" | "standard" | "deep";
+/** The depth names (F12: single source; deep-research re-exports this as `DeepDepth`). */
+export type DeepDepth = "quick" | "standard" | "deep";
+export type ExpansionDepth = DeepDepth;
 
 /** First-round Sub-queries at standard and deep (deep adds feedback later). */
 const FIRST_ROUND_CAP = 3;
@@ -85,7 +87,7 @@ const STOPWORDS = new Set([
   "from",
 ]);
 
-function tokensOf(text: string): string[] {
+export function tokensOf(text: string): string[] {
   return text.match(/[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*/g) ?? [];
 }
 
@@ -157,7 +159,7 @@ export function feedbackSubQueries(
   const questionTerms = new Set(tokensOf(question).map((t) => t.toLowerCase()));
   const counts = new Map<string, number>();
   for (const snippet of snippets) {
-    for (const term of snippet.toLowerCase().match(/[a-z0-9]+/g) ?? []) {
+    for (const term of tokensOf(snippet.toLowerCase())) {
       if (term.length < 3 || STOPWORDS.has(term) || questionTerms.has(term)) continue;
       counts.set(term, (counts.get(term) ?? 0) + 1);
     }

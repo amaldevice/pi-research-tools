@@ -281,6 +281,9 @@ describe("subcommand parsing", () => {
     [["deep", "q", "--recency", "bogus"]],
     [["deep", "q", "--sources", "bogus"]],
     [["deep", "q", "--sources", "web,bogus"]],
+    // F8: empty tokens are rejected by the shared resolver, as in the tool.
+    [["deep", "q", "--sources", "web,,academic"]],
+    [["deep", "q", "--sources", ""]],
   ])("deep usage error %j -> exit 2", async (argv) => {
     const deep = fakeTool();
     const out = await runCli(argv, toolsWith({ deep }));
