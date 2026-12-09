@@ -1,4 +1,5 @@
 import { exaEngine, type WebEngine } from "./exa.js";
+import { parallelEngine } from "./parallel.js";
 import { tavilyEngine } from "./tavily.js";
 
 export type { EngineFilterSupport, EngineSearchRequest, WebEngine } from "./exa.js";
@@ -11,7 +12,7 @@ export { resetEngineState } from "./state.js";
  * adapter below; the declared default order and WEB_SEARCH_ENGINES parsing
  * are generic over registered names, so no ordering code changes then.
  */
-export const ENGINES: readonly WebEngine[] = [exaEngine, tavilyEngine];
+export const ENGINES: readonly WebEngine[] = [exaEngine, tavilyEngine, parallelEngine];
 
 export const WEB_ENGINE_NAMES: string[] = ENGINES.map((engine) => engine.name);
 
@@ -32,7 +33,10 @@ export const DEFAULT_AUTO_ENGINE_NAMES: readonly string[] = [
 ];
 
 /** Every Engine name the spec defines, including opt-in DuckDuckGo (#74). */
-export const KNOWN_WEB_ENGINE_NAMES: readonly string[] = [...DEFAULT_AUTO_ENGINE_NAMES, "duckduckgo"];
+export const KNOWN_WEB_ENGINE_NAMES: readonly string[] = [
+  ...DEFAULT_AUTO_ENGINE_NAMES,
+  "duckduckgo",
+];
 
 /** Env var each known Engine reads (absent for keyless Exa MCP / DuckDuckGo). */
 export const ENGINE_ENV_VARS: Readonly<Record<string, string | undefined>> = {
@@ -80,7 +84,9 @@ export function parseWebSearchEngines(raw: string | undefined): string[] | undef
  * `fallbacks` before their ticket lands; unknown names are kept so the
  * chain reports them as a `config` Fallback instead of crashing.
  */
-export function resolveAutoCandidates(raw: string | undefined = process.env.WEB_SEARCH_ENGINES): string[] {
+export function resolveAutoCandidates(
+  raw: string | undefined = process.env.WEB_SEARCH_ENGINES,
+): string[] {
   const requested = parseWebSearchEngines(raw) ?? [...DEFAULT_AUTO_ENGINE_NAMES];
   return requested.filter((name) => !KNOWN_WEB_ENGINE_NAMES.includes(name) || BY_NAME.has(name));
 }

@@ -15,8 +15,9 @@ function stubExa(results: unknown[]) {
   const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => exaResponse(results));
   vi.stubGlobal("fetch", fetchMock);
   vi.stubEnv("EXA_API_KEY", "test-key");
-  // #64 adds Tavily second in `auto`; these #62 tests stay Exa-only by leaving it keyless.
+  // #64 adds Tavily second and #70 Parallel third in `auto`; these #62 tests stay Exa-only by leaving them keyless.
   vi.stubEnv("TAVILY_API_KEY", "");
+  vi.stubEnv("PARALLEL_API_KEY", "");
   return fetchMock;
 }
 

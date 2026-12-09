@@ -10,7 +10,8 @@ function json(body: unknown, status = 200): Response {
     headers: { "content-type": "application/json" },
   });
 }
-const exaOk = () => json({ results: [{ title: "Ex", url: "https://ex.example/a", text: "exa snippet" }] });
+const exaOk = () =>
+  json({ results: [{ title: "Ex", url: "https://ex.example/a", text: "exa snippet" }] });
 const tavilyOk = () =>
   json({ results: [{ title: "Tv", url: "https://tv.example/a", content: "tavily snippet" }] });
 
@@ -25,6 +26,7 @@ function stubEngines() {
   vi.stubGlobal("fetch", fetchMock);
   vi.stubEnv("EXA_API_KEY", "exa-key");
   vi.stubEnv("TAVILY_API_KEY", "tavily-key");
+  vi.stubEnv("PARALLEL_API_KEY", "");
   vi.stubEnv("WEB_SEARCH_ENGINES", "");
   return { fetchMock, calls };
 }
@@ -131,11 +133,16 @@ describe("WEB_SEARCH_ENGINES engine order (#68)", () => {
 
   it("silently skips known-but-unregistered Engines in auto (no tried/fallback distortion)", async () => {
     const { calls } = stubEngines();
-    // parallel/tinyfish/searxng/exa-mcp adapters land in #70-#73; duckduckgo in #74.
-    vi.stubEnv("WEB_SEARCH_ENGINES", "parallel,tinyfish,searxng,exa-mcp,duckduckgo,exa");
+    // tinyfish/searxng/exa-mcp adapters land in #71-#73; duckduckgo in #74.
+    // (parallel landed in #70 and is registered, so it is no longer skipped.)
+    vi.stubEnv("WEB_SEARCH_ENGINES", "tinyfish,searxng,exa-mcp,duckduckgo,exa");
     const result = await searchWebTool.execute("c", { query: "q" });
     expect(result.isError).toBe(false);
-    expect(result.structuredContent).toMatchObject({ engine: "exa", tried: ["exa"], fallbacks: [] });
+    expect(result.structuredContent).toMatchObject({
+      engine: "exa",
+      tried: ["exa"],
+      fallbacks: [],
+    });
     expect(calls).toEqual(["exa"]);
   });
 
