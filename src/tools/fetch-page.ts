@@ -4,6 +4,7 @@ import { UNTRUSTED_WEB_BANNER } from "../render.js";
 import { fetchViaBrowser, isBrowserAvailable, type HostResolver } from "../fetch/browser.js";
 import { HttpStatusError, type BlockedAddressCheck } from "../fetch/http-client.js";
 import { mediaTypeOf, readFullTextPage } from "../fetch/page-read.js";
+import { sharedPageCache, type PageCache } from "../fetch/page-cache.js";
 import { FetchPagePayload, type FetchPagePayload as FetchPagePayloadType } from "../types.js";
 
 /** Single banner constant, defined in render.ts and reused here (T4). */
@@ -30,6 +31,13 @@ export interface FetchPageDeps {
    * strategy (never launches Chrome).
    */
   browserAvailable?: () => Promise<boolean>;
+  /**
+   * Shared page cache: the HTTP strategy reads through it before any network
+   * fetch (a hit applies this tool's own `maxChars` cut to the cached full
+   * text); the browser strategy bypasses it. `fetch_page` never populates
+   * the cache — only `deep_research` does. Defaults to the shared singleton.
+   */
+  pageCache?: PageCache;
 }
 
 function effectiveMaxChars(value: number | undefined): number {
@@ -140,12 +148,15 @@ export function createFetchPageTool(deps: FetchPageDeps = {}) {
           };
           return renderPayload(payload);
         }
-        const page = await readFullTextPage(params.url, {
-          isBlockedAddress: deps.isBlockedAddress,
-          timeoutMs: deps.timeoutMs,
-          maxBytes: deps.maxBytes,
-          signal,
-        });
+        const cache = deps.pageCache ?? sharedPageCache;
+        const page =
+          cache.get(params.url) ??
+          (await readFullTextPage(params.url, {
+            isBlockedAddress: deps.isBlockedAddress,
+            timeoutMs: deps.timeoutMs,
+            maxBytes: deps.maxBytes,
+            signal,
+          }));
         const { text, title } = page;
 
         const payload: FetchPagePayloadType = {
