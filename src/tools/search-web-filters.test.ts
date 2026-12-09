@@ -29,6 +29,7 @@ function stubEngines(handlers: { exa: Handler; tavily: Handler }) {
   vi.stubGlobal("fetch", fetchMock);
   vi.stubEnv("EXA_API_KEY", "exa-key");
   vi.stubEnv("TAVILY_API_KEY", "tavily-key");
+  vi.stubEnv("PARALLEL_API_KEY", "");
   return { fetchMock, calls };
 }
 
