@@ -24,6 +24,7 @@ function toolsWith(overrides: Partial<ToolMap> = {}): ToolMap {
     alpha: fakeTool() as ToolMap["alpha"],
     hf: fakeTool() as ToolMap["hf"],
     download: fakeTool() as ToolMap["download"],
+    fetch: fakeTool() as ToolMap["fetch"],
     web: fakeTool() as ToolMap["web"],
     ...overrides,
   };
@@ -44,7 +45,17 @@ describe("usage and help", () => {
 
     expect(out.exitCode).toBe(0);
     expect(out.stderr).toBe("");
-    for (const name of ["search", "detail", "cite", "snowball", "alpha", "hf", "download", "web"]) {
+    for (const name of [
+      "search",
+      "detail",
+      "cite",
+      "snowball",
+      "alpha",
+      "hf",
+      "download",
+      "fetch",
+      "web",
+    ]) {
       expect(out.stdout).toContain(name);
     }
     expect(out.stdout).toContain("--json");

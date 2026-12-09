@@ -48,11 +48,13 @@ const PACKAGE_TOOL_NAMES = [
   "snowball",
   "alpha_search",
   "hf_search",
+  "fetch_page",
   "search_web",
 ];
 
-/** One usage example per new tool, shown in the pointer listing (#60). */
-const USAGE_EXAMPLES: Record<string, string> = {
+/** One usage example per new web tool, shown in the pointer listing (#60); other tools use the generic form. */
+const TOOL_EXAMPLES: Record<string, string> = {
+  fetch_page: "tools.fetch_page({ url: 'https://example.com' })",
   search_web: "tools.search_web({ query: '...' })",
 };
 
@@ -155,7 +157,7 @@ function createPointerDefinition(listHostTools: () => Array<{ name: string }>) {
         .filter((name) => isHidden(name, hidden))
         .sort();
       const lines = registered
-        .map((name) => `- ${name} → ${USAGE_EXAMPLES[name] ?? `tools.${name}(...)`}`)
+        .map((name) => `- ${name} → ${TOOL_EXAMPLES[name] ?? `tools.${name}(...)`}`)
         .join("\n");
       return {
         content: [

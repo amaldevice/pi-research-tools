@@ -25,6 +25,7 @@ export type ToolMap = {
   alpha: CliTool;
   hf: CliTool;
   download: CliTool;
+  fetch: CliTool;
   web: CliTool;
 };
 
@@ -98,6 +99,10 @@ const SPECS = {
     options: [{ flag: "--type", key: "type", kind: "enum", values: TYPES }, NUM_RESULTS],
   },
   download: { arg: { name: "paperId", key: "paperId" }, options: [] },
+  fetch: {
+    arg: { name: "url", key: "url" },
+    options: [{ flag: "--max-chars", key: "maxChars", kind: "number" }],
+  },
   web: {
     arg: { name: "query", key: "query" },
     options: [{ flag: "--engine", key: "engine", kind: "enum", values: WEB_ENGINES }, NUM_RESULTS],
@@ -116,6 +121,7 @@ Usage:
   pi-research alpha <query> [--mode semantic|keyword|agentic|both|all]
   pi-research hf <query> [--type model|dataset|space|all] [--num-results N]
   pi-research download <paperId>
+  pi-research fetch <url> [--max-chars N]
   pi-research web <query> [--engine auto|${WEB_ENGINE_NAMES.join("|")}] [--num-results N]
 
 Global flags:
@@ -183,6 +189,7 @@ async function defaultTools(): Promise<ToolMap> {
     { alphaSearchTool },
     { hfSearchTool },
     { downloadPaperTool },
+    { fetchPageTool },
     { searchWebTool },
   ] = await Promise.all([
     import("./tools/academic-search.js"),
@@ -192,6 +199,7 @@ async function defaultTools(): Promise<ToolMap> {
     import("./tools/alpha-search.js"),
     import("./tools/hf-search.js"),
     import("./tools/download-paper.js"),
+    import("./tools/fetch-page.js"),
     import("./tools/search-web.js"),
   ]);
   return {
@@ -202,6 +210,7 @@ async function defaultTools(): Promise<ToolMap> {
     alpha: alphaSearchTool,
     hf: hfSearchTool,
     download: downloadPaperTool,
+    fetch: fetchPageTool,
     web: searchWebTool,
   };
 }
