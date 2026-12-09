@@ -144,7 +144,7 @@ Usage:
   pi-research fetch <url> [--max-chars N] [--browser]
   pi-research web <query> [--engine auto|${WEB_ENGINE_NAMES.join("|")}] [--num-results N] [--domain D]... [--exclude-domain D]... [--recency day|week|month|year]
   pi-research deep <query> [--max-chars N] [--domain D]... [--exclude-domain D]... [--recency day|week|month|year]
-  pi-research mcp                Start the stdio MCP server (search_web only for now)
+  pi-research mcp [--tools all|core,cite,snowball|<tool>[,...]]  Start the stdio MCP server
 
 Global flags:
   --json        Print the structured payload as pretty JSON instead of the rendering
