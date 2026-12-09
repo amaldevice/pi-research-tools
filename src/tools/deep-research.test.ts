@@ -39,7 +39,8 @@ function tool() {
 }
 
 async function run(params: Parameters<ReturnType<typeof tool>["execute"]>[1]) {
-  const result = await tool().execute("call-1", params);
+  // Pre-#115 tracer tests are web-only: pass sources explicitly unless set.
+  const result = await tool().execute("call-1", { sources: ["web"], ...params });
   return {
     result,
     payload: result.structuredContent as DeepResearchPayload,
@@ -103,7 +104,7 @@ async function runSynthetic(
   t: ReturnType<typeof createDeepResearchTool>,
   params: Parameters<typeof t.execute>[1],
 ) {
-  const result = await t.execute("call-1", params);
+  const result = await t.execute("call-1", { sources: ["web"], ...params });
   return {
     result,
     payload: result.structuredContent as DeepResearchPayload,
@@ -655,10 +656,12 @@ describe("deep_research deadline, partial, cancel and progress (#113)", () => {
     const searchWeb = () => new Promise<never>(() => {});
     const t = syntheticTool({ searchWeb, readPage: hangingRead(readStarted) });
     let settled = false;
-    const pending = t.execute("call-1", { query: "widget cache", depth: "quick" }).then((r) => {
-      settled = true;
-      return r;
-    });
+    const pending = t
+      .execute("call-1", { query: "widget cache", depth: "quick", sources: ["web"] })
+      .then((r) => {
+        settled = true;
+        return r;
+      });
     await vi.advanceTimersByTimeAsync(6_999);
     expect(settled).toBe(false);
     await vi.advanceTimersByTimeAsync(1); // 35% of 20s
@@ -689,7 +692,11 @@ describe("deep_research deadline, partial, cancel and progress (#113)", () => {
     );
     const readStarted: string[] = [];
     const t = syntheticTool({ searchWeb, readPage: hangingRead(readStarted) });
-    const pending = t.execute("call-1", { query: "widget cache", depth: "quick" });
+    const pending = t.execute("call-1", {
+      query: "widget cache",
+      depth: "quick",
+      sources: ["web"],
+    });
     await vi.advanceTimersByTimeAsync(17_000); // 85% of 20s; quick concurrency is 4
     expect(readStarted).toHaveLength(4);
     await vi.advanceTimersByTimeAsync(3_000); // 100%
@@ -712,7 +719,11 @@ describe("deep_research deadline, partial, cancel and progress (#113)", () => {
     const readPage = (url: string, options?: { signal?: AbortSignal }) =>
       url.includes("done") ? instantRead(url) : hanging(url, options);
     const t = syntheticTool({ searchWeb, readPage });
-    const pending = t.execute("call-1", { query: "widget cache", depth: "quick" });
+    const pending = t.execute("call-1", {
+      query: "widget cache",
+      depth: "quick",
+      sources: ["web"],
+    });
     await vi.advanceTimersByTimeAsync(20_000);
     const result = await pending;
     const payload = result.structuredContent as DeepResearchPayload;
@@ -737,7 +748,11 @@ describe("deep_research deadline, partial, cancel and progress (#113)", () => {
         },
       );
     const t = syntheticTool({ searchWeb, readPage });
-    const pending = t.execute("call-1", { query: "widget cache", depth: "quick" });
+    const pending = t.execute("call-1", {
+      query: "widget cache",
+      depth: "quick",
+      sources: ["web"],
+    });
     await vi.advanceTimersByTimeAsync(20_000);
     const result = await pending;
     const payload = result.structuredContent as DeepResearchPayload;
@@ -795,7 +810,7 @@ describe("deep_research deadline, partial, cancel and progress (#113)", () => {
     const controller = new AbortController();
     const pending = t.execute(
       "call-1",
-      { query: "widget cache", depth: "quick" },
+      { query: "widget cache", depth: "quick", sources: ["web"] },
       controller.signal,
     );
     await vi.advanceTimersByTimeAsync(1_000);
@@ -811,7 +826,7 @@ describe("deep_research deadline, partial, cancel and progress (#113)", () => {
     const controller = new AbortController();
     const pending = t.execute(
       "call-1",
-      { query: "widget cache", depth: "quick" },
+      { query: "widget cache", depth: "quick", sources: ["web"] },
       controller.signal,
     );
     await vi.advanceTimersByTimeAsync(1_000);
@@ -831,7 +846,7 @@ describe("deep_research deadline, partial, cancel and progress (#113)", () => {
     };
     const result = await t.execute(
       "call-1",
-      { query: "widget cache", queries: ["q one", "q two"] },
+      { query: "widget cache", queries: ["q one", "q two"], sources: ["web"] },
       undefined,
       onUpdate,
     );

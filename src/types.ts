@@ -165,13 +165,15 @@ export const DeepPassage = Type.Object({
 });
 export type DeepPassage = Static<typeof DeepPassage>;
 
-/** One source listed in a Digest (web tracer: kind "web"). */
+/** One source listed in a Digest: a web page, or an academic Paper read through its abstract (#115). */
 export const DeepSource = Type.Object({
   number: Type.Number(),
   url: Type.String(),
   title: Type.String(),
-  kind: Type.String({ description: '"web" in the tracer; academic arrives with #115.' }),
-  engine: Type.String(),
+  kind: Type.String({ description: '"web" or "academic".' }),
+  engine: Type.Optional(
+    Type.String({ description: "Web sources only; academic sources carry providers instead." }),
+  ),
   status: Type.Union([
     Type.Literal("read"),
     Type.Literal("snippet"),
@@ -180,6 +182,16 @@ export const DeepSource = Type.Object({
   ]),
   snippet: Type.Optional(Type.String()),
   reason: Type.Optional(Type.String()),
+  authors: Type.Optional(
+    Type.Array(Type.String(), { description: "Academic sources only: first three authors." }),
+  ),
+  venue: Type.Optional(Type.String({ description: "Academic sources only." })),
+  year: Type.Optional(Type.Number({ description: "Academic sources only." })),
+  doi: Type.Optional(Type.String({ description: "Academic sources only: bare DOI." })),
+  arxivId: Type.Optional(Type.String({ description: "Academic sources only: bare arXiv id." })),
+  providers: Type.Optional(
+    Type.Array(Type.String(), { description: "Academic sources only: contributing Providers." }),
+  ),
 });
 export type DeepSource = Static<typeof DeepSource>;
 
@@ -213,7 +225,8 @@ export type DeepStats = Static<typeof DeepStats>;
 /**
  * Payload returned by deep_research (the Digest, ADR 0007); also its declared
  * outputSchema. `sources` is the numbered source list each Passage points to;
- * `sourceKinds` names the requested kinds (["web"] in the tracer).
+ * `sourceKinds` names the requested kinds (selection travels here because
+ * `sources` names the source list, per the #110 conflict note).
  */
 export const DeepResearchPayload = Type.Object({
   query: Type.String(),

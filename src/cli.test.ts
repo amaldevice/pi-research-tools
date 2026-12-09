@@ -253,6 +253,20 @@ describe("subcommand parsing", () => {
     });
   });
 
+  it.each([
+    ["web,academic", ["web", "academic"]],
+    ["academic,web", ["web", "academic"]],
+    ["both", ["web", "academic"]],
+    ["academic", ["academic"]],
+    ["web", ["web"]],
+  ])("deep parses --sources %s", async (value, expected) => {
+    const deep = fakeTool();
+    const out = await runCli(["deep", "q", "--sources", value], toolsWith({ deep }));
+
+    expect(out.exitCode).toBe(0);
+    expect(captured(deep)).toEqual({ query: "q", sources: expected });
+  });
+
   it("deep --json prints the Digest payload", async () => {
     const deep = fakeTool({ structuredContent: { query: "q", passages: [] } });
     const out = await runCli(["deep", "q", "--json"], toolsWith({ deep }));
@@ -265,6 +279,8 @@ describe("subcommand parsing", () => {
     [["deep"]],
     [["deep", "q", "--max-chars", "abc"]],
     [["deep", "q", "--recency", "bogus"]],
+    [["deep", "q", "--sources", "bogus"]],
+    [["deep", "q", "--sources", "web,bogus"]],
   ])("deep usage error %j -> exit 2", async (argv) => {
     const deep = fakeTool();
     const out = await runCli(argv, toolsWith({ deep }));
