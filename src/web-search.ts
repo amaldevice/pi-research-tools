@@ -31,7 +31,11 @@ function filtersFor(engine: WebEngine, filters: NormalizedFilters): WebSearchFil
   const domainRequested = filters.domains.length > 0 || filters.excludeDomains.length > 0;
   return {
     domains: !domainRequested ? "none" : engine.filters.domains === "native" ? "native" : "client",
-    recency: !filters.recency ? "none" : engine.filters.recency === "native" ? "native" : "partial",
+    recency: !filters.recency
+      ? "none"
+      : (engine.recencySupport?.(filters.recency) ?? engine.filters.recency) === "native"
+        ? "native"
+        : "partial",
   };
 }
 

@@ -40,9 +40,11 @@ function stubEngines(handlers: { exa: Handler; tavily: Handler }) {
   vi.stubGlobal("fetch", fetchMock);
   vi.stubEnv("EXA_API_KEY", "exa-key");
   vi.stubEnv("TAVILY_API_KEY", "tavily-key");
-  // #70/#71 add Parallel then TinyFish in `auto`; these #64 tests stay Exa/Tavily-only by leaving them keyless.
+  // #70/#71/#72 add Parallel, TinyFish, then SearXNG in `auto`; these #64
+  // tests stay Exa/Tavily-only by leaving them keyless.
   vi.stubEnv("PARALLEL_API_KEY", "");
   vi.stubEnv("TINYFISH_API_KEY", "");
+  vi.stubEnv("SEARXNG_URL", "");
   return { fetchMock, calls, maxActive: () => maxActive };
 }
 
@@ -360,12 +362,15 @@ describe("fallback chain (#64)", () => {
     const result = await searchWebTool.execute("c", { query: "q" });
     expect(result.isError).toBe(true);
     expect(result.structuredContent?.engine).toBeNull();
-    // Exa quota + Tavily auth, then keyless Parallel (#70) and TinyFish (#71) as no-key auth fallbacks.
-    expect(result.structuredContent?.fallbacks).toHaveLength(4);
+    // Exa quota + Tavily auth, then keyless Parallel (#70), TinyFish (#71),
+    // and SearXNG (#72) as no-key auth fallbacks.
+    expect(result.structuredContent?.fallbacks).toHaveLength(5);
     expect(result.structuredContent?.fallbacks[2]).toMatchObject({ engine: "parallel", kind: "auth" });
     expect(result.structuredContent?.fallbacks[2].message).toContain("PARALLEL_API_KEY");
     expect(result.structuredContent?.fallbacks[3]).toMatchObject({ engine: "tinyfish", kind: "auth" });
     expect(result.structuredContent?.fallbacks[3].message).toContain("TINYFISH_API_KEY");
+    expect(result.structuredContent?.fallbacks[4]).toMatchObject({ engine: "searxng", kind: "auth" });
+    expect(result.structuredContent?.fallbacks[4].message).toContain("SEARXNG_URL");
 
     const text = result.content[0].text;
     const lines = text.split("\n");

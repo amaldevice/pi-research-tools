@@ -28,6 +28,7 @@ function stubEngines() {
   vi.stubEnv("TAVILY_API_KEY", "tavily-key");
   vi.stubEnv("PARALLEL_API_KEY", "");
   vi.stubEnv("TINYFISH_API_KEY", "");
+  vi.stubEnv("SEARXNG_URL", "");
   vi.stubEnv("WEB_SEARCH_ENGINES", "");
   return { fetchMock, calls };
 }
@@ -134,11 +135,11 @@ describe("WEB_SEARCH_ENGINES engine order (#68)", () => {
 
   it("silently skips known-but-unregistered Engines in auto (no tried/fallback distortion)", async () => {
     const { calls } = stubEngines();
-    // searxng/exa-mcp adapters land in #72-#73.
-    // (parallel landed in #70, tinyfish in #71, duckduckgo in #74, so none of
-    // those is skipped now; duckduckgo running when listed is covered in
+    // exa-mcp adapter lands in #73.
+    // (parallel #70, tinyfish #71, searxng #72, and duckduckgo #74 are all
+    // registered now; duckduckgo running when listed is covered in
     // search-web-duckduckgo.test.ts.)
-    vi.stubEnv("WEB_SEARCH_ENGINES", "searxng,exa-mcp,exa");
+    vi.stubEnv("WEB_SEARCH_ENGINES", "exa-mcp,exa");
     const result = await searchWebTool.execute("c", { query: "q" });
     expect(result.isError).toBe(false);
     expect(result.structuredContent).toMatchObject({
@@ -151,8 +152,7 @@ describe("WEB_SEARCH_ENGINES engine order (#68)", () => {
 
   it("with only a known-but-unregistered Engine listed, errors listing the env vars to set", async () => {
     const { fetchMock } = stubEngines();
-    vi.stubEnv("WEB_SEARCH_ENGINES", "searxng");
-    vi.stubEnv("SEARXNG_URL", "");
+    vi.stubEnv("WEB_SEARCH_ENGINES", "exa-mcp");
     const result = await searchWebTool.execute("c", { query: "q" });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(result.isError).toBe(true);
