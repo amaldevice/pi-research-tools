@@ -26,6 +26,18 @@ _Avoid_: Failover, retry, Partial failure
 Querying every provider at once and merging the responses into one list.
 _Avoid_: Aggregation, search-all
 
+**Sub-query**:
+One search a `deep_research` call runs, either supplied by the caller or expanded mechanically from the question.
+_Avoid_: Variant, facet, query (alone)
+
+**Passage**:
+An excerpt of at most about 400 characters kept as evidence, with the source it came from.
+_Avoid_: Snippet (that is a `search_web` result field), chunk, quote
+
+**Digest**:
+The bounded, cited answer one `deep_research` call returns: ranked Passages grouped by source.
+_Avoid_: Report, summary, answer
+
 **Snowball**:
 Walking from one seed paper to its references and to the works that cite it.
 _Avoid_: Citation graph, expansion, crawl
