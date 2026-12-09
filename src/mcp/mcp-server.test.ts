@@ -263,6 +263,16 @@ async function callRaw(raw: RawServer, id: number, name: string, args: Record<st
   });
 }
 
+function toolNamesOf(res: RawResponse): string[] {
+  const tools = res.result?.tools as Array<Record<string, any>> | undefined;
+  return (tools ?? []).map((t) => t.name as string);
+}
+
+function contentTextOf(res: RawResponse): string {
+  const content = res.result?.content as Array<{ text: string }> | undefined;
+  return content?.[0]?.text ?? "";
+}
+
 /** Dead-proxy env: provider fetches fail fast offline (Node >=24 NODE_USE_ENV_PROXY). */
 const DEAD_PROXY_ENV = {
   HTTPS_PROXY: "http://127.0.0.1:9",
@@ -510,7 +520,7 @@ describe("pi-research mcp raw transcripts (#116)", () => {
       method: "tools/list",
       params: {},
     });
-    const allNames = (listedAll.result?.tools as Array<Record<string, any>>).map((t) => t.name);
+    const allNames = toolNamesOf(listedAll);
     expect(allNames).toHaveLength(10);
     expect(allNames).toContain("download_paper");
     expect(allNames).toContain("cite");
@@ -521,9 +531,7 @@ describe("pi-research mcp raw transcripts (#116)", () => {
     const raw = await startRaw(200, { args: [...SERVER_ARGS, "--tools=download_paper"] });
     await initialize(raw);
     const listed = await raw.request({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
-    expect((listed.result?.tools as Array<Record<string, any>>).map((t) => t.name)).toEqual([
-      "download_paper",
-    ]);
+    expect(toolNamesOf(listed)).toEqual(["download_paper"]);
     raw.kill();
     closers.pop();
 
@@ -537,9 +545,7 @@ describe("pi-research mcp raw transcripts (#116)", () => {
       method: "tools/list",
       params: {},
     });
-    expect(
-      (listedGroups.result?.tools as Array<Record<string, any>>).map((t) => t.name),
-    ).toEqual([...CORE_FIVE, "cite", "snowball"]);
+    expect(toolNamesOf(listedGroups)).toEqual([...CORE_FIVE, "cite", "snowball"]);
   }, 30000);
 
   it("unknown --tools value is a startup error: nonzero exit, stderr mentions it, no protocol output", async () => {
@@ -554,9 +560,7 @@ describe("pi-research mcp raw transcripts (#116)", () => {
     proc.stderr!.setEncoding("utf8");
     proc.stdout!.on("data", (c: string) => (stdout += c));
     proc.stderr!.on("data", (c: string) => (stderr += c));
-    const code = await new Promise<number>((resolve) =>
-      proc.once("exit", (c) => resolve(c ?? -1)),
-    );
+    const code = await new Promise<number>((resolve) => proc.once("exit", (c) => resolve(c ?? -1)));
     expect(code).not.toBe(0);
     expect(stderr).toContain("bogus");
     expect(stdout).toBe("");
@@ -569,7 +573,7 @@ describe("pi-research mcp raw transcripts (#116)", () => {
     expect(res.error).toBeUndefined();
     expect(res.result?.structuredContent).toBeUndefined();
     expect(res.result?.isError).toBe(true);
-    const text = (res.result?.content as Array<{ text: string }>)[0].text;
+    const text = contentTextOf(res);
     expect(text.length).toBeGreaterThan(0);
     expect(text.length).toBeLessThanOrEqual(32_000);
   }, 30000);
@@ -581,7 +585,7 @@ describe("pi-research mcp raw transcripts (#116)", () => {
     expect(res.error).toBeUndefined();
     expect(res.result?.structuredContent).toBeUndefined();
     expect(typeof res.result?.isError).toBe("boolean");
-    const text = (res.result?.content as Array<{ text: string }>)[0].text;
+    const text = contentTextOf(res);
     expect(text.length).toBeLessThanOrEqual(32_000);
   }, 60000);
 
@@ -595,16 +599,12 @@ describe("pi-research mcp raw transcripts (#116)", () => {
     expect(academic.error).toBeUndefined();
     expect(academic.result?.structuredContent).toBeUndefined();
     expect(typeof academic.result?.isError).toBe("boolean");
-    expect(
-      (academic.result?.content as Array<{ text: string }>)[0].text.length,
-    ).toBeLessThanOrEqual(32_000);
+    expect(contentTextOf(academic).length).toBeLessThanOrEqual(32_000);
 
     const detail = await callRaw(raw, 3, "paper_detail", { id: "10.1234/abc" });
     expect(detail.error).toBeUndefined();
     expect(detail.result?.structuredContent).toBeUndefined();
     expect(typeof detail.result?.isError).toBe("boolean");
-    expect((detail.result?.content as Array<{ text: string }>)[0].text.length).toBeLessThanOrEqual(
-      32_000,
-    );
+    expect(contentTextOf(detail).length).toBeLessThanOrEqual(32_000);
   }, 60000);
 });

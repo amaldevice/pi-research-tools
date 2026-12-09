@@ -13,7 +13,11 @@ async function listTools(protocol: ReturnType<typeof createMcpProtocol>) {
     jsonrpc: "2.0",
     id: 1,
     method: "initialize",
-    params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "t", version: "1" } },
+    params: {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+      clientInfo: { name: "t", version: "1" },
+    },
   });
   const [res] = await protocol.handle({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
   return res.result?.tools as Array<Record<string, any>>;
@@ -28,7 +32,11 @@ async function callTool(
     jsonrpc: "2.0",
     id: 1,
     method: "initialize",
-    params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "t", version: "1" } },
+    params: {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+      clientInfo: { name: "t", version: "1" },
+    },
   });
   const [res] = await protocol.handle({
     jsonrpc: "2.0",
@@ -218,10 +226,11 @@ describe("MCP core tool set (#117)", () => {
     const [tool] = createMcpTools(["fetch_page"], {
       fetchPageTool: createFetchPageTool({ isBlockedAddress: () => false }),
     });
-    const outcome = await tool!.execute(
-      "call-1",
-      { url: `${pageBase}/big`, maxChars: 999_999, browser: true } as Record<string, unknown>,
-    );
+    const outcome = await tool!.execute("call-1", {
+      url: `${pageBase}/big`,
+      maxChars: 999_999,
+      browser: true,
+    } as Record<string, unknown>);
     expect(outcome.isError).toBe(false);
     expect(outcome.text.length).toBeLessThanOrEqual(MCP_RESULT_MAX_CHARS);
     // Clamped at 30,000 chars of content (plus rendering overhead), not 999,999.
@@ -268,7 +277,11 @@ describe("MCP core tool set (#117)", () => {
   it("hard 32,000-char cap truncates an oversized rendering", async () => {
     const huge = {
       name: "deep_research",
-      parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+      parameters: {
+        type: "object",
+        properties: { query: { type: "string" } },
+        required: ["query"],
+      },
       execute: async () => ({
         content: [{ type: "text" as const, text: "x".repeat(50_000) }],
         isError: false,

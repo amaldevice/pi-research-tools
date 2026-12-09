@@ -13,9 +13,7 @@ if (process.argv[2] === "mcp") {
     const { runMcpStdio, createMcpProtocol } = await import("./mcp/server.js");
     await runMcpStdio(process.stdin, process.stdout, createMcpProtocol(toolNames));
   } catch (error) {
-    process.stderr.write(
-      `Error: ${error instanceof Error ? error.message : String(error)}\n`,
-    );
+    process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
     process.exitCode = 2;
   }
 } else {
