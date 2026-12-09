@@ -6,8 +6,7 @@
  * read-only-style annotations, Rendering-only output, and a hard
  * 32,000-character cap on every result text (ADR 0009).
  */
-import { createInterface } from "node:readline";
-import { McpProtocol, parseLine, type McpToolDef } from "./protocol.js";
+import { McpProtocol, parseLine, type JsonRpcResponse, type McpToolDef } from "./protocol.js";
 import { CORE_TOOL_NAMES } from "./tool-selection.js";
 import { searchWebTool } from "../tools/search-web.js";
 import { fetchPageTool, createFetchPageTool } from "../tools/fetch-page.js";
@@ -72,9 +71,9 @@ function adaptTool(
     description,
     inputSchema: opts.inputSchema ?? (tool.parameters as Record<string, unknown>),
     annotations,
-    async execute(id, params) {
+    async execute(id, params, signal) {
       const effective = opts.transformParams ? opts.transformParams(params) : params;
-      const result = await tool.execute(id, effective as never);
+      const result = await tool.execute(id, effective as never, signal);
       return {
         text: capResultText(result.content[0]?.text ?? ""),
         isError: result.isError ?? false,
@@ -192,22 +191,222 @@ export function createMcpProtocol(
   return new McpProtocol(createMcpTools(names, deps), SERVER_INFO);
 }
 
-/** Runs the stdio loop until stdin closes, then resolves (process exits). */
+/** ADR 0008: a single input line over 1 MiB is rejected and discarded. */
+export const MCP_MAX_LINE_BYTES = 1024 * 1024;
+/** ADR 0008: at most two tools/call run at once; the rest queue FIFO. */
+export const MCP_MAX_CONCURRENT_CALLS = 2;
+/** After aborting in-flight calls on shutdown, wait at most this long for them to settle. */
+const SHUTDOWN_GRACE_MS = 1000;
+
+const LINE_TOO_LONG_RESPONSE: JsonRpcResponse = {
+  jsonrpc: "2.0",
+  id: null,
+  error: { code: -32700, message: "Parse error" },
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Runs the stdio loop until stdin closes or SIGTERM/SIGINT arrives, then
+ * resolves (the real server exits). Shutdown aborts every in-flight (and
+ * queued) call first and gives them a short grace to settle; a call that
+ * ignores its signal cannot keep the process alive on the real stdin.
+ *
+ * Framing is capped while reading: once a line passes 1 MiB its bytes are
+ * dropped (never buffered) and one -32700 is answered at its newline.
+ * Only tools/call queues behind the 2-wide FIFO semaphore; protocol
+ * messages (initialize/list/ping/…) dispatch immediately, and call
+ * responses may be written out of order by id.
+ */
 export async function runMcpStdio(
   input: NodeJS.ReadableStream = process.stdin,
   output: NodeJS.WritableStream = process.stdout,
   protocol: McpProtocol = createMcpProtocol(),
 ): Promise<void> {
-  const rl = createInterface({ input, terminal: false });
-  let chain: Promise<void> = Promise.resolve();
-  rl.on("line", (line) => {
-    if (!line.trim()) return;
-    chain = chain.then(async () => {
-      const { message, parseError } = parseLine(line);
-      const responses = parseError ? [parseError] : await protocol.handle(message);
-      for (const response of responses) output.write(`${JSON.stringify(response)}\n`);
+  let shuttingDown = false;
+  const controllers = new Set<AbortController>();
+  const pending = new Set<Promise<void>>();
+
+  const writeResponses = (responses: JsonRpcResponse[]): void => {
+    if (shuttingDown) return;
+    for (const response of responses) output.write(`${JSON.stringify(response)}\n`);
+  };
+
+  const track = (task: Promise<void>): void => {
+    pending.add(task);
+    void task.finally(() => pending.delete(task));
+  };
+
+  // FIFO semaphore, 2 wide, tools/call only.
+  let running = 0;
+  const waiters: Array<() => void> = [];
+  const acquire = (): Promise<void> =>
+    new Promise((resolve) => {
+      if (running < MCP_MAX_CONCURRENT_CALLS && waiters.length === 0) {
+        running += 1;
+        resolve();
+      } else {
+        waiters.push(() => {
+          running += 1;
+          resolve();
+        });
+      }
     });
+  const release = (): void => {
+    running -= 1;
+    waiters.shift()?.();
+  };
+
+  const dispatchNow = (message: unknown): void => {
+    track(
+      (async () => {
+        try {
+          writeResponses(await protocol.handle(message));
+        } catch {
+          // One bad message must not kill the loop.
+        }
+      })(),
+    );
+  };
+
+  const dispatchCall = (message: unknown): void => {
+    const controller = new AbortController();
+    controllers.add(controller);
+    track(
+      (async () => {
+        await acquire();
+        try {
+          if (controller.signal.aborted) return;
+          const responses = await protocol.handle(message, controller.signal);
+          writeResponses(responses);
+        } catch {
+          // Aborted/failed calls settle silently during shutdown.
+        } finally {
+          release();
+          controllers.delete(controller);
+        }
+      })(),
+    );
+  };
+
+  const handleLine = (line: string): void => {
+    if (!line.trim()) return;
+    const { message, parseError } = parseLine(line);
+    if (parseError) {
+      writeResponses([parseError]);
+      return;
+    }
+    if (isRecord(message) && message.method === "tools/call" && "id" in message) {
+      dispatchCall(message);
+    } else {
+      dispatchNow(message);
+    }
+  };
+
+  // Capped framing over raw chunks (no readline: it buffers unboundedly).
+  let parts: Buffer[] = [];
+  let partBytes = 0;
+  let discarding = false;
+  const onLineComplete = (): void => {
+    if (discarding) {
+      discarding = false;
+      writeResponses([LINE_TOO_LONG_RESPONSE]);
+    } else if (partBytes > 0) {
+      handleLine(Buffer.concat(parts, partBytes).toString("utf8"));
+    }
+    parts = [];
+    partBytes = 0;
+  };
+  const onChunk = (chunk: Buffer | string): void => {
+    if (shuttingDown) return;
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    let start = 0;
+    let idx: number;
+    while ((idx = buf.indexOf(0x0a, start)) >= 0) {
+      const segment = buf.subarray(start, idx);
+      if (!discarding) {
+        if (partBytes + segment.length > MCP_MAX_LINE_BYTES) discarding = true;
+        else {
+          parts.push(segment);
+          partBytes += segment.length;
+        }
+      }
+      onLineComplete();
+      start = idx + 1;
+    }
+    const rest = buf.subarray(start);
+    if (rest.length > 0 && !discarding) {
+      if (partBytes + rest.length > MCP_MAX_LINE_BYTES) {
+        discarding = true;
+        parts = [];
+        partBytes = 0;
+      } else {
+        parts.push(rest);
+        partBytes += rest.length;
+      }
+    }
+  };
+
+  let resolveDone: () => void = () => undefined;
+  const done = new Promise<void>((resolve) => {
+    resolveDone = resolve;
   });
-  await new Promise<void>((resolve) => rl.on("close", resolve));
-  await chain;
+  let shutdownStarted = false;
+  const shutdown = async (): Promise<void> => {
+    if (shutdownStarted) return;
+    shutdownStarted = true;
+    shuttingDown = true;
+    for (const controller of controllers) controller.abort();
+    controllers.clear();
+    waiters.length = 0;
+    if (pending.size > 0) {
+      await Promise.race([
+        Promise.allSettled(pending),
+        new Promise((resolve) => setTimeout(resolve, SHUTDOWN_GRACE_MS)),
+      ]);
+    }
+    resolveDone();
+  };
+
+  const onSignal = (): void => {
+    void shutdown().then(() => {
+      // The real server must not linger on handles an aborted tool left open.
+      if (input === process.stdin) process.exit(0);
+    });
+  };
+  process.on("SIGTERM", onSignal);
+  process.on("SIGINT", onSignal);
+
+  const onEnd = (): void => {
+    // Flush a final unterminated line, then shut down like a signal.
+    if (!shuttingDown) {
+      if (discarding) {
+        discarding = false;
+        parts = [];
+        partBytes = 0;
+        writeResponses([LINE_TOO_LONG_RESPONSE]);
+      } else if (partBytes > 0) {
+        const line = Buffer.concat(parts, partBytes).toString("utf8");
+        parts = [];
+        partBytes = 0;
+        handleLine(line);
+      }
+    }
+    void shutdown();
+  };
+
+  input.on("data", onChunk);
+  input.on("end", onEnd);
+  input.on("close", onEnd);
+  try {
+    await done;
+  } finally {
+    process.off("SIGTERM", onSignal);
+    process.off("SIGINT", onSignal);
+    input.off("data", onChunk);
+    input.off("end", onEnd);
+    input.off("close", onEnd);
+  }
 }
