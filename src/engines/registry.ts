@@ -1,3 +1,4 @@
+import { duckduckgoEngine } from "./duckduckgo.js";
 import { exaEngine, type WebEngine } from "./exa.js";
 import { parallelEngine } from "./parallel.js";
 import { tavilyEngine } from "./tavily.js";
@@ -18,6 +19,9 @@ export const ENGINES: readonly WebEngine[] = [
   tavilyEngine,
   parallelEngine,
   tinyfishEngine,
+  // Registered (so `engine: "duckduckgo"` and a WEB_SEARCH_ENGINES listing run
+  // it) but excluded from DEFAULT_AUTO_ENGINE_NAMES below: opt-in only (#74).
+  duckduckgoEngine,
 ];
 
 export const WEB_ENGINE_NAMES: string[] = ENGINES.map((engine) => engine.name);
