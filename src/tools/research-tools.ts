@@ -49,11 +49,13 @@ const PACKAGE_TOOL_NAMES = [
   "alpha_search",
   "hf_search",
   "fetch_page",
+  "search_web",
 ];
 
-/** One usage example for fetch_page in the pointer listing; other tools use the generic form. */
+/** One usage example per new web tool, shown in the pointer listing (#60); other tools use the generic form. */
 const TOOL_EXAMPLES: Record<string, string> = {
   fetch_page: "tools.fetch_page({ url: 'https://example.com' })",
+  search_web: "tools.search_web({ query: '...' })",
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {

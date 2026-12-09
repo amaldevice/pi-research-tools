@@ -139,7 +139,7 @@ describe("readWebAccessToolNames with env overrides", () => {
 });
 
 describe("hiddenToolNames", () => {
-  it("combines the eight package tools with the resolved pi-web-access names", () => {
+  it("combines the nine package tools with the resolved pi-web-access names", () => {
     const hidden = hiddenToolNames({
       webSearch: "search_the_web",
       sourceCheck: "verify_source",
@@ -157,6 +157,7 @@ describe("hiddenToolNames", () => {
         "alpha_search",
         "hf_search",
         "fetch_page",
+        "search_web",
         "search_the_web",
         "verify_source",
         "read_url",
@@ -250,6 +251,17 @@ describe("research_tools pointer", () => {
       ),
     });
     expect(result.details).toEqual({ hidden: ["fetch_page"] });
+  });
+
+  it("lists search_web with a usage example", async () => {
+    const result = await researchToolsPointer.execute("call-x", {}, undefined, undefined, {
+      tools: [{ name: "search_web" }],
+    } as never);
+
+    expect(result.content[0]).toMatchObject({
+      text: expect.stringContaining("- search_web → tools.search_web({ query: '...' })"),
+    });
+    expect(result.details).toEqual({ hidden: ["search_web"] });
   });
 
   it("reports when no hidden tool is registered", async () => {
