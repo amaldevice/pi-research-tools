@@ -1,3 +1,4 @@
+import { duckduckgoEngine } from "./duckduckgo.js";
 import { exaEngine, type WebEngine } from "./exa.js";
 import { exaMcpEngine } from "./exa-mcp.js";
 import { parallelEngine } from "./parallel.js";
@@ -22,6 +23,9 @@ export const ENGINES: readonly WebEngine[] = [
   tinyfishEngine,
   searxngEngine,
   exaMcpEngine,
+  // Registered (so `engine: "duckduckgo"` and a WEB_SEARCH_ENGINES listing run
+  // it) but excluded from DEFAULT_AUTO_ENGINE_NAMES below: opt-in only (#74).
+  duckduckgoEngine,
 ];
 
 export const WEB_ENGINE_NAMES: string[] = ENGINES.map((engine) => engine.name);
@@ -29,8 +33,7 @@ export const WEB_ENGINE_NAMES: string[] = ENGINES.map((engine) => engine.name);
 /**
  * The full default `auto` order (#68, spec #60): keyed Engines first
  * (Exa, Tavily, Parallel, TinyFish), then keyless (SearXNG, Exa MCP).
- * DuckDuckGo is opt-in only and deliberately excluded. Until its adapter
- * registers (#74), `resolveAutoCandidates` simply does not try it.
+ * DuckDuckGo is opt-in only and deliberately excluded, though registered.
  */
 export const DEFAULT_AUTO_ENGINE_NAMES: readonly string[] = [
   "exa",
