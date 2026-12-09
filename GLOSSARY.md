@@ -14,6 +14,14 @@ _Avoid_: Result, item, hit, document
 One upstream academic source — arXiv, Semantic Scholar, OpenAlex, Crossref, GARUDA, IEEE.
 _Avoid_: Source, backend, API
 
+**Engine**:
+One web search service that answers a query with pages, such as Tavily, Exa, SearXNG, or DuckDuckGo. Distinct from a Provider, which is academic.
+_Avoid_: Provider (for web search), backend, search API
+
+**Fallback**:
+Moving to the next Engine after one fails or answers empty. Sequential and never silent, unlike a Fan-out.
+_Avoid_: Failover, retry, Partial failure
+
 **Fan-out**:
 Querying every provider at once and merging the responses into one list.
 _Avoid_: Aggregation, search-all
