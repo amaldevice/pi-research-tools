@@ -3,6 +3,7 @@
  * tests can import and drive it with injected tools. `src/cli-main.ts` is the thin
  * entrypoint that writes to stdout/stderr and sets the exit code.
  */
+import { WEB_ENGINE_NAMES } from "./engines/registry.js";
 import { messageOf } from "./errors.js";
 
 export interface ToolResult {
@@ -24,6 +25,7 @@ export type ToolMap = {
   alpha: CliTool;
   hf: CliTool;
   download: CliTool;
+  web: CliTool;
 };
 
 export interface CliOutput {
@@ -54,6 +56,7 @@ const FORMATS = [
 const DIRECTIONS = ["backward", "forward", "both"] as const;
 const MODES = ["semantic", "keyword", "agentic", "both", "all"] as const;
 const TYPES = ["model", "dataset", "space", "all"] as const;
+const WEB_ENGINES = ["auto", ...WEB_ENGINE_NAMES] as const;
 
 type OptDef = {
   flag: string;
@@ -95,6 +98,10 @@ const SPECS = {
     options: [{ flag: "--type", key: "type", kind: "enum", values: TYPES }, NUM_RESULTS],
   },
   download: { arg: { name: "paperId", key: "paperId" }, options: [] },
+  web: {
+    arg: { name: "query", key: "query" },
+    options: [{ flag: "--engine", key: "engine", kind: "enum", values: WEB_ENGINES }, NUM_RESULTS],
+  },
 } satisfies Record<string, CmdSpec>;
 
 type Command = keyof typeof SPECS;
@@ -109,6 +116,7 @@ Usage:
   pi-research alpha <query> [--mode semantic|keyword|agentic|both|all]
   pi-research hf <query> [--type model|dataset|space|all] [--num-results N]
   pi-research download <paperId>
+  pi-research web <query> [--engine auto|${WEB_ENGINE_NAMES.join("|")}] [--num-results N]
 
 Global flags:
   --json        Print the structured payload as pretty JSON instead of the rendering
@@ -175,6 +183,7 @@ async function defaultTools(): Promise<ToolMap> {
     { alphaSearchTool },
     { hfSearchTool },
     { downloadPaperTool },
+    { searchWebTool },
   ] = await Promise.all([
     import("./tools/academic-search.js"),
     import("./tools/paper-detail.js"),
@@ -183,6 +192,7 @@ async function defaultTools(): Promise<ToolMap> {
     import("./tools/alpha-search.js"),
     import("./tools/hf-search.js"),
     import("./tools/download-paper.js"),
+    import("./tools/search-web.js"),
   ]);
   return {
     search: academicSearchTool,
@@ -192,6 +202,7 @@ async function defaultTools(): Promise<ToolMap> {
     alpha: alphaSearchTool,
     hf: hfSearchTool,
     download: downloadPaperTool,
+    web: searchWebTool,
   };
 }
 

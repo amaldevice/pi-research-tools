@@ -24,6 +24,7 @@ function toolsWith(overrides: Partial<ToolMap> = {}): ToolMap {
     alpha: fakeTool() as ToolMap["alpha"],
     hf: fakeTool() as ToolMap["hf"],
     download: fakeTool() as ToolMap["download"],
+    web: fakeTool() as ToolMap["web"],
     ...overrides,
   };
 }
@@ -43,7 +44,7 @@ describe("usage and help", () => {
 
     expect(out.exitCode).toBe(0);
     expect(out.stderr).toBe("");
-    for (const name of ["search", "detail", "cite", "snowball", "alpha", "hf", "download"]) {
+    for (const name of ["search", "detail", "cite", "snowball", "alpha", "hf", "download", "web"]) {
       expect(out.stdout).toContain(name);
     }
     expect(out.stdout).toContain("--json");
@@ -125,6 +126,37 @@ describe("subcommand parsing", () => {
 
     expect(captured(hf)).toEqual({ query: "llm", type: "dataset", numResults: 4 });
   });
+
+  it("web parses --engine and --num-results", async () => {
+    const web = fakeTool();
+    const out = await runCli(
+      ["web", "open web", "--engine", "exa", "--num-results", "3"],
+      toolsWith({ web }),
+    );
+
+    expect(out.exitCode).toBe(0);
+    expect(captured(web)).toEqual({ query: "open web", engine: "exa", numResults: 3 });
+  });
+
+  it("web --json prints the payload and a tool error exits 1", async () => {
+    const web = fakeTool({ structuredContent: { engine: "exa", results: [] } });
+    const ok = await runCli(["web", "q", "--json"], toolsWith({ web }));
+    expect(ok.exitCode).toBe(0);
+    expect(ok.stdout).toBe(JSON.stringify({ engine: "exa", results: [] }, null, 2) + "\n");
+
+    const failing = fakeTool({ content: [{ type: "text", text: "boom" }], isError: true });
+    const bad = await runCli(["web", "q"], toolsWith({ web: failing }));
+    expect(bad.exitCode).toBe(1);
+    expect(bad.stderr).toBe("boom\n");
+  });
+
+  it.each([[["web"]], [["web", "q", "--engine", "nope"]], [["web", "q", "--num-results", "abc"]]])(
+    "web usage error %j -> exit 2",
+    async (argv) => {
+      const out = await runCli(argv, toolsWith());
+      expect(out.exitCode).toBe(2);
+    },
+  );
 
   it("download passes the paperId", async () => {
     const download = fakeTool();

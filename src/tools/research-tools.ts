@@ -48,7 +48,13 @@ const PACKAGE_TOOL_NAMES = [
   "snowball",
   "alpha_search",
   "hf_search",
+  "search_web",
 ];
+
+/** One usage example per new tool, shown in the pointer listing (#60). */
+const USAGE_EXAMPLES: Record<string, string> = {
+  search_web: "tools.search_web({ query: '...' })",
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -148,7 +154,9 @@ function createPointerDefinition(listHostTools: () => Array<{ name: string }>) {
         .map((tool) => tool.name)
         .filter((name) => isHidden(name, hidden))
         .sort();
-      const lines = registered.map((name) => `- ${name} → tools.${name}(...)`).join("\n");
+      const lines = registered
+        .map((name) => `- ${name} → ${USAGE_EXAMPLES[name] ?? `tools.${name}(...)`}`)
+        .join("\n");
       return {
         content: [
           {
