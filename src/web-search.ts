@@ -19,6 +19,13 @@ export interface WebSearchParams {
   excludeDomains?: string[];
   recency?: RecencyFilter;
   signal?: AbortSignal;
+  /**
+   * Overall chain budget in ms, overriding the default 25s (#113: deep_research
+   * passes its search-phase budget so the phase deadline, not the chain cap,
+   * bounds the search). The per-Engine 8s budget still applies, bounded by
+   * the remaining chain budget.
+   */
+  chainBudgetMs?: number;
 }
 
 /**
@@ -67,6 +74,12 @@ export async function searchWeb(params: WebSearchParams): Promise<{
     excludeDomains: normalizeDomains(params.excludeDomains),
     recency: params.recency,
   };
+  const chainBudgetMs =
+    params.chainBudgetMs !== undefined &&
+    Number.isFinite(params.chainBudgetMs) &&
+    params.chainBudgetMs > 0
+      ? params.chainBudgetMs
+      : CHAIN_BUDGET_MS;
   const named = params.engine && params.engine !== "auto" ? params.engine : undefined;
   // WEB_SEARCH_ENGINES / default order, resolved from the env on every call (#68).
   const candidates = named ? [named] : resolveAutoCandidates();
@@ -88,7 +101,7 @@ export async function searchWeb(params: WebSearchParams): Promise<{
 
   for (const name of candidates) {
     if (params.signal?.aborted) return { payload, isError: true };
-    if (Date.now() - startedAt >= CHAIN_BUDGET_MS) break;
+    if (Date.now() - startedAt >= chainBudgetMs) break;
 
     const engine = engineByName(name);
     if (!engine) {
@@ -140,7 +153,7 @@ export async function searchWeb(params: WebSearchParams): Promise<{
 
     const budgetMs = Math.min(
       ENGINE_BUDGET_MS,
-      Math.max(0, CHAIN_BUDGET_MS - (Date.now() - startedAt)),
+      Math.max(0, chainBudgetMs - (Date.now() - startedAt)),
     );
     const controller = new AbortController();
     let timedOut = false;

@@ -571,6 +571,7 @@ describe("deep_research depth, queries and page choice (#111)", () => {
 
     expect(result.isError).toBe(false);
     expect(payload.partial).toBe(true);
+    expect(payload.partialReason).toBe("a Sub-query got no answer from any Engine");
     expect(payload.errors).toContainEqual(
       expect.objectContaining({ engine: "exa", kind: "rate_limit" }),
     );
@@ -617,6 +618,233 @@ describe("deep_research depth, queries and page choice (#111)", () => {
     expect(exaCalls).toBeLessThan(4);
     expect(exaCalls).toBeGreaterThanOrEqual(1);
     expect(payload.sources.some((s) => s.url.includes("tv-q-four"))).toBe(true);
+  });
+});
+
+describe("deep_research deadline, partial, cancel and progress (#113)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A read that hangs until its signal aborts, then rejects like a real aborted fetch. */
+  function hangingRead(started: string[]) {
+    return (url: string, options?: { signal?: AbortSignal }) =>
+      new Promise<never>((_resolve, reject) => {
+        started.push(url);
+        options?.signal?.addEventListener(
+          "abort",
+          () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })),
+          { once: true },
+        );
+      });
+  }
+
+  function instantRead(url: string) {
+    return Promise.resolve({
+      title: url,
+      text: syntheticText(url.replace(/[^a-z0-9]/gi, "")),
+      contentType: "text/markdown",
+      finalUrl: url,
+    });
+  }
+
+  it("aborts the search phase at 35% of the clock and reads nothing when nothing was gathered", async () => {
+    vi.useFakeTimers();
+    const readStarted: string[] = [];
+    // Search hangs forever and ignores its signal; the phase deadline must still cut it.
+    const searchWeb = () => new Promise<never>(() => {});
+    const t = syntheticTool({ searchWeb, readPage: hangingRead(readStarted) });
+    let settled = false;
+    const pending = t.execute("call-1", { query: "widget cache", depth: "quick" }).then((r) => {
+      settled = true;
+      return r;
+    });
+    await vi.advanceTimersByTimeAsync(6_999);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1); // 35% of 20s
+    const result = await pending;
+    expect(settled).toBe(true);
+    expect(readStarted).toHaveLength(0);
+    expect(result.isError).toBe(true);
+    const payload = result.structuredContent as DeepResearchPayload;
+    expect(payload.passages).toEqual([]);
+    expect(payload.partial).toBe(true);
+  });
+
+  it("passes the search-phase budget as the chain budget so it overrides the 25s cap", async () => {
+    const { calls, searchWeb } = stubSearchWeb(() => [syntheticResult("https://h.example/p")]);
+    await runSynthetic(syntheticTool({ searchWeb, readPage: instantRead }), {
+      query: "widget cache",
+      depth: "deep",
+    });
+    // deep search phase = 35% of 120s = 42s, beyond the default 25s chain budget.
+    expect(calls[0].chainBudgetMs).toBeGreaterThan(25_000);
+    expect(calls[0].chainBudgetMs).toBeLessThanOrEqual(42_000);
+  });
+
+  it("starts no new reads after 85% and aborts in-flight reads at 100%", async () => {
+    vi.useFakeTimers();
+    const { searchWeb } = stubSearchWeb(() =>
+      Array.from({ length: 6 }, (_, i) => syntheticResult(`https://h${i}.example/p${i}`)),
+    );
+    const readStarted: string[] = [];
+    const t = syntheticTool({ searchWeb, readPage: hangingRead(readStarted) });
+    const pending = t.execute("call-1", { query: "widget cache", depth: "quick" });
+    await vi.advanceTimersByTimeAsync(17_000); // 85% of 20s; quick concurrency is 4
+    expect(readStarted).toHaveLength(4);
+    await vi.advanceTimersByTimeAsync(3_000); // 100%
+    const result = await pending;
+    expect(readStarted).toHaveLength(4); // queued reads never started
+    const payload = result.structuredContent as DeepResearchPayload;
+    expect(payload.partial).toBe(true);
+    expect(payload.partialReason).toBe("the deadline hit");
+    // Nothing gathered and the deadline failed the call.
+    expect(result.isError).toBe(true);
+    expect(payload.passages).toEqual([]);
+  });
+
+  it("returns a partial Digest at the deadline with Passages from completed reads", async () => {
+    vi.useFakeTimers();
+    const { searchWeb } = stubSearchWeb(() =>
+      ["https://done.example/p", "https://slow.example/p"].map(syntheticResult),
+    );
+    const hanging = hangingRead([]);
+    const readPage = (url: string, options?: { signal?: AbortSignal }) =>
+      url.includes("done") ? instantRead(url) : hanging(url, options);
+    const t = syntheticTool({ searchWeb, readPage });
+    const pending = t.execute("call-1", { query: "widget cache", depth: "quick" });
+    await vi.advanceTimersByTimeAsync(20_000);
+    const result = await pending;
+    const payload = result.structuredContent as DeepResearchPayload;
+    expect(result.isError).toBe(false);
+    expect(payload.passages.length).toBeGreaterThan(0);
+    expect(payload.partial).toBe(true);
+    expect(payload.partialReason).toBe("the deadline hit");
+    expect(result.content[0].text).toContain("partial: the deadline hit");
+  });
+
+  it("sets partial 'reading stopped for time' when the 85% cutoff skips queued reads", async () => {
+    vi.useFakeTimers();
+    const { searchWeb } = stubSearchWeb(() =>
+      Array.from({ length: 6 }, (_, i) => syntheticResult(`https://h${i}.example/p${i}`)),
+    );
+    const readStarted: string[] = [];
+    const readPage = (url: string) =>
+      new Promise<ReturnType<typeof instantRead> extends Promise<infer T> ? T : never>(
+        (resolve) => {
+          readStarted.push(url);
+          setTimeout(() => resolve(instantRead(url) as never), 18_000);
+        },
+      );
+    const t = syntheticTool({ searchWeb, readPage });
+    const pending = t.execute("call-1", { query: "widget cache", depth: "quick" });
+    await vi.advanceTimersByTimeAsync(20_000);
+    const result = await pending;
+    const payload = result.structuredContent as DeepResearchPayload;
+    expect(readStarted).toHaveLength(4);
+    expect(result.isError).toBe(false);
+    expect(payload.passages.length).toBeGreaterThan(0);
+    expect(payload.partial).toBe(true);
+    expect(payload.partialReason).toBe("reading stopped for time");
+  });
+
+  it("does not set partial when an Engine Fallback succeeded", async () => {
+    const searchWeb = async (params: WebSearchParams) => ({
+      payload: {
+        query: params.query,
+        engine: "tavily",
+        results: [syntheticResult("https://ok.example/p")],
+        fallbacks: [{ engine: "exa", kind: "rate_limit" as const, message: "slow down" }],
+        tried: ["exa", "tavily"],
+        filters: { domains: "none" as const, recency: "none" as const },
+        provenance: "untrusted_web_data" as const,
+      },
+      isError: false,
+    });
+    const { payload } = await runSynthetic(syntheticTool({ searchWeb, readPage: instantRead }), {
+      query: "widget cache",
+    });
+    expect(payload.passages.length).toBeGreaterThan(0);
+    expect(payload.partial).toBe(false);
+    expect(payload.partialReason).toBeUndefined();
+    expect(payload.errors).toContainEqual(expect.objectContaining({ engine: "exa" }));
+  });
+
+  it("does not set partial for a single blocked page", async () => {
+    const { searchWeb } = stubSearchWeb(() =>
+      ["https://blocked.example/p", "https://ok.example/p"].map(syntheticResult),
+    );
+    const readPage = async (url: string) => {
+      if (url.includes("blocked")) throw new Error("blocked by policy");
+      return instantRead(url);
+    };
+    const { result, payload } = await runSynthetic(syntheticTool({ searchWeb, readPage }), {
+      query: "widget cache",
+    });
+    expect(result.isError).toBe(false);
+    expect(payload.passages.length).toBeGreaterThan(0);
+    expect(payload.partial).toBe(false);
+    expect(payload.sources.some((s) => s.status === "failed")).toBe(true);
+  });
+
+  it("host cancel mid-read aborts promptly with no Digest", async () => {
+    vi.useFakeTimers();
+    const { searchWeb } = stubSearchWeb(() => [syntheticResult("https://slow.example/p")]);
+    const readStarted: string[] = [];
+    const t = syntheticTool({ searchWeb, readPage: hangingRead(readStarted) });
+    const controller = new AbortController();
+    const pending = t.execute(
+      "call-1",
+      { query: "widget cache", depth: "quick" },
+      controller.signal,
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(readStarted).toHaveLength(1);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("host cancel during search aborts with no Digest", async () => {
+    vi.useFakeTimers();
+    const searchWeb = () => new Promise<never>(() => {});
+    const t = syntheticTool({ searchWeb, readPage: instantRead });
+    const controller = new AbortController();
+    const pending = t.execute(
+      "call-1",
+      { query: "widget cache", depth: "quick" },
+      controller.signal,
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("reports progress one line per phase through onUpdate, never in the Payload", async () => {
+    const { searchWeb } = stubSearchWeb(() => [
+      syntheticResult("https://a.example/p"),
+      syntheticResult("https://b.example/p"),
+    ]);
+    const t = syntheticTool({ searchWeb, readPage: instantRead });
+    const lines: string[] = [];
+    const onUpdate = (partial: { content: Array<{ type: string; text?: string }> }) => {
+      lines.push(partial.content[0].text ?? "");
+    };
+    const result = await t.execute(
+      "call-1",
+      { query: "widget cache", queries: ["q one", "q two"] },
+      undefined,
+      onUpdate,
+    );
+    const payload = result.structuredContent as DeepResearchPayload;
+    expect(lines[0]).toContain("searching");
+    expect(lines.some((l) => l.startsWith("reading"))).toBe(true);
+    expect(lines.at(-1)).toBe("ranking");
+    // Phase order: every searching line precedes reading, which precedes ranking.
+    const phase = (l: string) => (l.startsWith("searching") ? 0 : l.startsWith("reading") ? 1 : 2);
+    const phases = lines.map(phase);
+    expect(phases).toEqual([...phases].sort((a, b) => a - b));
+    expect(JSON.stringify(payload)).not.toContain("searching");
+    expect(JSON.stringify(payload)).not.toContain("ranking");
   });
 });
 
