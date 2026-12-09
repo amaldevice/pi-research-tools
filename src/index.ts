@@ -8,6 +8,7 @@ import { hfSearchTool } from "./tools/hf-search.js";
 import { snowballTool } from "./tools/snowball.js";
 import { fetchPageTool } from "./tools/fetch-page.js";
 import { searchWebTool } from "./tools/search-web.js";
+import { deepResearchTool } from "./tools/deep-research.js";
 import { createResearchToolsPointer } from "./tools/research-tools.js";
 
 export default function (pi: ExtensionAPI) {
@@ -20,5 +21,6 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool(snowballTool);
   pi.registerTool(fetchPageTool);
   pi.registerTool(searchWebTool);
+  pi.registerTool(deepResearchTool);
   pi.registerTool(createResearchToolsPointer(() => pi.getAllTools?.() ?? []));
 }

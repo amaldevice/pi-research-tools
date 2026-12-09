@@ -8,7 +8,7 @@ import { engineByName } from "./engines/registry.js";
 import { renderErrors } from "./errors.js";
 
 /** One action hint per failed Engine, keyed by its error kind (ADR 0004 ranking below). */
-function hintFor(fallback: WebSearchPayload["fallbacks"][number]): string {
+export function hintFor(fallback: WebSearchPayload["fallbacks"][number]): string {
   // T5: the env var comes from the Engine registry, not regex over prose.
   // It is only cited for `config` when the failure message actually names
   // that var (e.g. SearXNG's SEARXNG_URL), so unrelated config errors stay generic.
