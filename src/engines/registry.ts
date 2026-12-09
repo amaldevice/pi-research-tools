@@ -1,4 +1,5 @@
 import { exaEngine, type WebEngine } from "./exa.js";
+import { exaMcpEngine } from "./exa-mcp.js";
 import { parallelEngine } from "./parallel.js";
 import { tavilyEngine } from "./tavily.js";
 
@@ -12,7 +13,12 @@ export { resetEngineState } from "./state.js";
  * adapter below; the declared default order and WEB_SEARCH_ENGINES parsing
  * are generic over registered names, so no ordering code changes then.
  */
-export const ENGINES: readonly WebEngine[] = [exaEngine, tavilyEngine, parallelEngine];
+export const ENGINES: readonly WebEngine[] = [
+  exaEngine,
+  tavilyEngine,
+  parallelEngine,
+  exaMcpEngine,
+];
 
 export const WEB_ENGINE_NAMES: string[] = ENGINES.map((engine) => engine.name);
 

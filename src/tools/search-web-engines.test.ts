@@ -133,9 +133,9 @@ describe("WEB_SEARCH_ENGINES engine order (#68)", () => {
 
   it("silently skips known-but-unregistered Engines in auto (no tried/fallback distortion)", async () => {
     const { calls } = stubEngines();
-    // tinyfish/searxng/exa-mcp adapters land in #71-#73; duckduckgo in #74.
-    // (parallel landed in #70 and is registered, so it is no longer skipped.)
-    vi.stubEnv("WEB_SEARCH_ENGINES", "tinyfish,searxng,exa-mcp,duckduckgo,exa");
+    // tinyfish/searxng adapters land in #71/#72; duckduckgo in #74.
+    // (parallel landed in #70 and exa-mcp in #73; both are registered, so no longer skipped.)
+    vi.stubEnv("WEB_SEARCH_ENGINES", "tinyfish,searxng,duckduckgo,exa");
     const result = await searchWebTool.execute("c", { query: "q" });
     expect(result.isError).toBe(false);
     expect(result.structuredContent).toMatchObject({
@@ -159,6 +159,8 @@ describe("WEB_SEARCH_ENGINES engine order (#68)", () => {
 
   it("with nothing configured, the error lists the env vars to set", async () => {
     const { fetchMock } = stubEngines();
+    // Keyless Exa MCP (#73) is always ready, so scope this to the keyed Engines.
+    vi.stubEnv("WEB_SEARCH_ENGINES", "exa,tavily,parallel");
     vi.stubEnv("EXA_API_KEY", "");
     vi.stubEnv("TAVILY_API_KEY", "");
     const result = await searchWebTool.execute("c", { query: "q" });

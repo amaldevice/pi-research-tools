@@ -30,6 +30,8 @@ function stubEngines(handlers: { exa: Handler; tavily: Handler }) {
   vi.stubEnv("EXA_API_KEY", "exa-key");
   vi.stubEnv("TAVILY_API_KEY", "tavily-key");
   vi.stubEnv("PARALLEL_API_KEY", "");
+  // #73 adds keyless Exa MCP last; keep these #67 tests scoped via the order env var.
+  vi.stubEnv("WEB_SEARCH_ENGINES", "exa,tavily,parallel");
   return { fetchMock, calls };
 }
 

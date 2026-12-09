@@ -42,6 +42,8 @@ function stubEngines(handlers: { exa: Handler; tavily: Handler }) {
   vi.stubEnv("TAVILY_API_KEY", "tavily-key");
   // #70 adds Parallel third in `auto`; these #64 tests stay Exa/Tavily-only by leaving it keyless.
   vi.stubEnv("PARALLEL_API_KEY", "");
+  // #73 adds keyless Exa MCP last (cannot be left keyless); keep these #64 tests scoped via the order env var.
+  vi.stubEnv("WEB_SEARCH_ENGINES", "exa,tavily,parallel");
   return { fetchMock, calls, maxActive: () => maxActive };
 }
 
