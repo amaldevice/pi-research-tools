@@ -1,4 +1,4 @@
-import { AUTO_ENGINE_NAMES, EngineFailure, engineByName } from "./engines/registry.js";
+import { EngineFailure, engineByName, resolveAutoCandidates, webSearchEnvVarsToSet } from "./engines/registry.js";
 import { applyEngineFailure, engineState } from "./engines/state.js";
 import type { FallbackEntry, WebSearchPayload } from "./types.js";
 
@@ -35,7 +35,8 @@ export async function searchWeb(params: WebSearchParams): Promise<{
 }> {
   const numResults = clampNumResults(params.numResults);
   const named = params.engine && params.engine !== "auto" ? params.engine : undefined;
-  const candidates = named ? [named] : [...AUTO_ENGINE_NAMES];
+  // WEB_SEARCH_ENGINES / default order, resolved from the env on every call (#68).
+  const candidates = named ? [named] : resolveAutoCandidates();
   const startedAt = Date.now();
 
   const payload: WebSearchPayload = {
@@ -58,10 +59,14 @@ export async function searchWeb(params: WebSearchParams): Promise<{
 
     const engine = engineByName(name);
     if (!engine) {
+      // Unknown name (e.g. a typo in WEB_SEARCH_ENGINES): reported as a
+      // config Fallback and skipped — never crashes the call (#68).
       payload.fallbacks.push({
         engine: name,
         kind: "config",
-        message: `Unknown web search engine: ${name}`,
+        message: named
+          ? `Unknown web search engine: ${name}`
+          : `Unknown web search engine in WEB_SEARCH_ENGINES: ${name}`,
       } satisfies FallbackEntry);
       continue;
     }
@@ -157,6 +162,16 @@ export async function searchWeb(params: WebSearchParams): Promise<{
       applyEngineFailure(name, failure.kind, failure.message, failure.retryAfterMs);
       payload.fallbacks.push({ engine: name, kind: failure.kind, message: failure.message });
     }
+  }
+
+  if (!named && candidates.length === 0) {
+    // Every requested Engine is known but has no adapter yet (#70-#74): say
+    // what to set instead of failing with no Fallbacks at all.
+    payload.fallbacks.push({
+      engine: "auto",
+      kind: "config",
+      message: `No usable web search engine is configured; set ${webSearchEnvVarsToSet().join(", ")} or name a usable engine in WEB_SEARCH_ENGINES`,
+    });
   }
 
   if (emptyAnswerer) {
