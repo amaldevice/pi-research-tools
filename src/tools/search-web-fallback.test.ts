@@ -354,6 +354,7 @@ describe("fallback chain (#64)", () => {
       exa: () => json({ error: "no credits" }, 402),
       tavily: () => json({ detail: { error: "bad tavily key" } }, 401),
     });
+    vi.stubEnv("WEB_SEARCH_ENGINES", "exa,tavily"); // keep this #64 test to its two Engines
     const result = await searchWebTool.execute("c", { query: "q" });
     expect(result.isError).toBe(true);
     expect(result.structuredContent?.engine).toBeNull();

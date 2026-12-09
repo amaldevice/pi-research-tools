@@ -131,8 +131,8 @@ describe("WEB_SEARCH_ENGINES engine order (#68)", () => {
 
   it("silently skips known-but-unregistered Engines in auto (no tried/fallback distortion)", async () => {
     const { calls } = stubEngines();
-    // parallel/tinyfish/searxng/exa-mcp adapters land in #70-#73; duckduckgo in #74.
-    vi.stubEnv("WEB_SEARCH_ENGINES", "parallel,tinyfish,searxng,exa-mcp,duckduckgo,exa");
+    // parallel/searxng/exa-mcp adapters land in #70-#73; duckduckgo in #74.
+    vi.stubEnv("WEB_SEARCH_ENGINES", "parallel,searxng,exa-mcp,duckduckgo,exa");
     const result = await searchWebTool.execute("c", { query: "q" });
     expect(result.isError).toBe(false);
     expect(result.structuredContent).toMatchObject({ engine: "exa", tried: ["exa"], fallbacks: [] });
