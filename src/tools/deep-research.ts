@@ -8,6 +8,7 @@ import {
   type ReadFullTextPageOptions,
 } from "../fetch/page-read.js";
 import { canonicalUrlKey } from "../engines/shared.js";
+import { sharedPageCache, type PageCache } from "../fetch/page-cache.js";
 import { UNTRUSTED_WEB_BANNER, hintFor } from "../render.js";
 import {
   ENGINE_ERROR_KINDS,
@@ -157,6 +158,12 @@ export interface DeepResearchDeps {
   pageTimeoutMs?: number;
   /** Page-read seam; defaults to the full-text HTTP read. */
   readPage?: (url: string, options?: ReadFullTextPageOptions) => Promise<FullTextPage>;
+  /**
+   * Shared page cache: pages that contributed a returned Passage are stored
+   * here (full extracted text + title) so a follow-up `fetch_page` costs no
+   * download. Defaults to the shared singleton.
+   */
+  pageCache?: PageCache;
 }
 
 /** Mirror fetch_page's maxChars convention: default when unset/invalid, clamped to the maximum. */
@@ -623,6 +630,8 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
 
       const sourcesInOrder: CandidateSource[] = [];
       const chunks: Chunk[] = [];
+      /** Full text of successfully read (non-thin) pages by candidate index, for the page cache. */
+      const readPages = new Map<number, { requestedUrl: string; page: FullTextPage }>();
       let pagesRead = 0;
 
       const readOutcomes = await mapPool(attempted, depthCfg.readConcurrency, async (result) => {
@@ -640,34 +649,35 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
             timeoutMs: deps.pageTimeoutMs ?? PAGE_TIMEOUT_MS,
             signal,
           });
-          return { base, text: page.text, pageTitle: page.title };
+          return { base, page };
         } catch (error) {
           base.status = "failed";
           base.reason =
             error instanceof HttpStatusError
               ? `HTTP ${error.status} for ${result.url}`
               : messageOf(error);
-          return { base, text: undefined, pageTitle: "" };
+          return { base, page: undefined };
         }
       });
       for (const [pageIndex, outcome] of readOutcomes.entries()) {
-        const { base } = outcome;
-        if (outcome.text === undefined) {
+        const { base, page } = outcome;
+        if (page === undefined) {
           sourcesInOrder.push(base);
           continue;
         }
         pagesRead++;
         const result = attempted[pageIndex];
-        if (outcome.text.length < THIN_PAGE_CHARS) {
+        if (page.text.length < THIN_PAGE_CHARS) {
           // Thin page: the search snippet is the only candidate.
           base.status = "snippet";
           base.snippet = result.snippet;
           sourcesInOrder.push(base);
           chunks.push(...chunkText(result.snippet, pageIndex, chunks.length, true));
         } else {
-          base.title = outcome.pageTitle || base.title;
+          base.title = page.title || base.title;
           sourcesInOrder.push(base);
-          chunks.push(...chunkText(outcome.text, pageIndex, chunks.length, false));
+          readPages.set(pageIndex, { requestedUrl: result.url, page });
+          chunks.push(...chunkText(page.text, pageIndex, chunks.length, false));
         }
       }
 
@@ -806,6 +816,16 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
       }
       if (current.length < kept.length) {
         payload = buildPayload(toPassages(current), kept.length - current.length);
+      }
+
+      // Page cache: only pages behind a RETURNED Passage (after the floor,
+      // caps and the maxChars drop above) are stored, with their full text.
+      // Snippet-status and failed pages have no full text and are never
+      // cached; pages whose Passages were all dropped are not stored either.
+      const pageCache = deps.pageCache ?? sharedPageCache;
+      for (const pageIndex of new Set(current.map((item) => item.chunk.pageIndex))) {
+        const read = readPages.get(pageIndex);
+        if (read) pageCache.put(read.requestedUrl, read.page);
       }
 
       const gathered = payload.passages.length > 0;

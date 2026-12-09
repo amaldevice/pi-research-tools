@@ -1,0 +1,457 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { createServer, type Server } from "node:http";
+import { fileURLToPath } from "node:url";
+import { Client as V1Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport as V1Transport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { Client as V2Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport as V2Transport } from "@modelcontextprotocol/client/stdio";
+import { afterEach, describe, expect, it } from "vitest";
+
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+const SERVER_ARGS = ["--import", "./scripts/register-ts.mjs", "src/cli-main.ts", "mcp"];
+
+async function fakeSearxng(status = 200): Promise<{ url: string; close(): Promise<void> }> {
+  const server: Server = createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    if (url.pathname !== "/search") {
+      res.writeHead(404).end();
+      return;
+    }
+    if (status !== 200) {
+      res.writeHead(status, { "content-type": "text/plain" }).end("boom");
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" }).end(
+      JSON.stringify({
+        query: url.searchParams.get("q") ?? "",
+        results: [
+          {
+            title: "Fake Result",
+            url: "https://example.com/fake",
+            content: "fake snippet text",
+            publishedDate: "2026-12-01",
+          },
+        ],
+        unresponsive_engines: [],
+      }),
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (typeof address !== "object" || address === null) throw new Error("no fake server address");
+  return {
+    url: `http://127.0.0.1:${address.port}`,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+function serverEnv(searxngUrl: string): Record<string, string> {
+  return {
+    ...process.env,
+    SEARXNG_URL: searxngUrl,
+    WEB_SEARCH_ENGINES: "searxng",
+    EXA_API_KEY: "",
+    TAVILY_API_KEY: "",
+    PARALLEL_API_KEY: "",
+    TINYFISH_API_KEY: "",
+  } as Record<string, string>;
+}
+
+let fake: Awaited<ReturnType<typeof fakeSearxng>> | undefined;
+const closers: Array<() => Promise<void> | void> = [];
+
+afterEach(async () => {
+  while (closers.length) await closers.pop()?.();
+  await fake?.close();
+  fake = undefined;
+});
+
+async function startFake(status = 200) {
+  fake = await fakeSearxng(status);
+  return fake.url;
+}
+
+describe("pi-research mcp via official SDK clients (#116)", () => {
+  it("v1 (legacy era): lists search_web, calls it offline against fake SearXNG, one channel", async () => {
+    const url = await startFake();
+    const transport = new V1Transport({
+      command: process.execPath,
+      args: SERVER_ARGS,
+      cwd: ROOT,
+      env: serverEnv(url),
+      stderr: "pipe",
+    });
+    const client = new V1Client({ name: "test-v1", version: "1.0.0" });
+    closers.push(async () => {
+      await client.close().catch(() => undefined);
+    });
+    await client.connect(transport);
+
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => t.name)).toEqual(["search_web"]);
+    expect(tools[0].description!.length).toBeLessThanOrEqual(300);
+    expect(tools[0].inputSchema.type).toBe("object");
+    expect(tools[0].inputSchema.required).toContain("query");
+
+    const result = await client.callTool({ name: "search_web", arguments: { query: "widgets" } });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toBeUndefined();
+    const text = (result.content as Array<{ text: string }>)[0].text;
+    expect(text).toContain("Fake Result");
+    expect(text).toContain("fake snippet text");
+  }, 30000);
+
+  it("v1: a tool failure is a normal isError result, not a protocol error", async () => {
+    const url = await startFake(500);
+    const transport = new V1Transport({
+      command: process.execPath,
+      args: SERVER_ARGS,
+      cwd: ROOT,
+      env: serverEnv(url),
+      stderr: "pipe",
+    });
+    const client = new V1Client({ name: "test-v1", version: "1.0.0" });
+    closers.push(async () => {
+      await client.close().catch(() => undefined);
+    });
+    await client.connect(transport);
+    const result = await client.callTool({ name: "search_web", arguments: { query: "widgets" } });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toBeUndefined();
+    expect((result.content as Array<{ text: string }>)[0].text.length).toBeGreaterThan(0);
+  }, 30000);
+
+  it("v2 (modern era, pinned 2026-07-28): lists and calls search_web, one channel", async () => {
+    const url = await startFake();
+    const transport = new V2Transport({
+      command: process.execPath,
+      args: SERVER_ARGS,
+      cwd: ROOT,
+      env: serverEnv(url),
+      stderr: "pipe",
+    });
+    const client = new V2Client(
+      { name: "test-v2", version: "1.0.0" },
+      { versionNegotiation: { mode: { pin: "2026-07-28" } } },
+    );
+    closers.push(async () => {
+      await client.close().catch(() => undefined);
+    });
+    await client.connect(transport);
+
+    const listed = await client.listTools();
+    const tools = listed.tools;
+    expect(tools.map((t) => t.name)).toEqual(["search_web"]);
+    expect(tools[0].description!.length).toBeLessThanOrEqual(300);
+
+    const result = await client.callTool({
+      name: "search_web",
+      arguments: { query: "widgets" },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toBeUndefined();
+    const text = (result.content[0] as { text: string }).text;
+    expect(text).toContain("Fake Result");
+  }, 30000);
+});
+
+// --- raw transcript driver -------------------------------------------------
+
+interface RawResponse {
+  jsonrpc: string;
+  id?: unknown;
+  result?: Record<string, any>;
+  error?: { code: number; message: string; data?: any };
+}
+
+class RawServer {
+  proc: ChildProcess;
+  buffer = "";
+  lines: string[] = [];
+  waiters: Array<{ resolve: (r: RawResponse) => void }> = [];
+  queued: RawResponse[] = [];
+
+  constructor(env: Record<string, string>) {
+    this.proc = spawn(process.execPath, SERVER_ARGS, {
+      cwd: ROOT,
+      env,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    this.proc.stdout!.setEncoding("utf8");
+    this.proc.stdout!.on("data", (chunk: string) => {
+      this.buffer += chunk;
+      let idx: number;
+      while ((idx = this.buffer.indexOf("\n")) >= 0) {
+        const line = this.buffer.slice(0, idx).trim();
+        this.buffer = this.buffer.slice(idx + 1);
+        if (!line) continue;
+        this.lines.push(line);
+        const parsed = JSON.parse(line) as RawResponse;
+        const waiter = this.waiters.shift();
+        if (waiter) waiter.resolve(parsed);
+        else this.queued.push(parsed);
+      }
+    });
+  }
+
+  send(message: unknown): void {
+    this.proc.stdin!.write(`${typeof message === "string" ? message : JSON.stringify(message)}\n`);
+  }
+
+  next(): Promise<RawResponse> {
+    const queued = this.queued.shift();
+    if (queued) return Promise.resolve(queued);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("timeout waiting for response")), 15000);
+      this.waiters.push({
+        resolve: (r) => {
+          clearTimeout(timer);
+          resolve(r);
+        },
+      });
+    });
+  }
+
+  async request(message: unknown): Promise<RawResponse> {
+    this.send(message);
+    return this.next();
+  }
+
+  async closeStdin(): Promise<number> {
+    this.proc.stdin!.end();
+    return new Promise((resolve) => this.proc.once("exit", (code) => resolve(code ?? -1)));
+  }
+
+  kill(): void {
+    this.proc.kill("SIGKILL");
+  }
+}
+
+async function startRaw(status = 200) {
+  const url = await startFake(status);
+  const raw = new RawServer(serverEnv(url));
+  closers.push(() => raw.kill());
+  return raw;
+}
+
+const MODERN_META = {
+  _meta: {
+    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+    "io.modelcontextprotocol/clientCapabilities": {},
+    "io.modelcontextprotocol/clientInfo": { name: "raw", version: "1" },
+  },
+};
+
+describe("pi-research mcp raw transcripts (#116)", () => {
+  it("legacy initialize echoes a supported version, else falls back to 2025-11-25; tools-only capability, no instructions", async () => {
+    for (const version of ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]) {
+      const raw = await startRaw();
+      const res = await raw.request({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: version,
+          capabilities: {},
+          clientInfo: { name: "raw", version: "1" },
+        },
+      });
+      expect(res.result?.protocolVersion).toBe(version);
+      expect(res.result?.capabilities).toEqual({ tools: {} });
+      expect(res.result?.instructions).toBeUndefined();
+      expect(res.result?.serverInfo?.name).toBe("pi-research");
+      raw.kill();
+      closers.pop();
+    }
+    const raw = await startRaw();
+    const res = await raw.request({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "1999-01-01",
+        capabilities: {},
+        clientInfo: { name: "raw", version: "1" },
+      },
+    });
+    expect(res.result?.protocolVersion).toBe("2025-11-25");
+  }, 60000);
+
+  it("legacy ping answers {}, notifications/initialized gets no response, stdout is protocol only", async () => {
+    const raw = await startRaw();
+    await raw.request({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "raw", version: "1" },
+      },
+    });
+    raw.send({
+      jsonrpc: "2.0",
+      method: "notifications/initialized",
+      params: {},
+    });
+    const ping = await raw.request({ jsonrpc: "2.0", id: 2, method: "ping", params: {} });
+    expect(ping.id).toBe(2);
+    expect(ping.result).toEqual({});
+    for (const line of raw.lines) expect(() => JSON.parse(line)).not.toThrow();
+  }, 30000);
+
+  it("unknown method is -32601, bad JSON is a parse error, unknown tool and invalid args are -32602", async () => {
+    const raw = await startRaw();
+    await raw.request({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "raw", version: "1" },
+      },
+    });
+
+    const unknown = await raw.request({ jsonrpc: "2.0", id: 2, method: "nope/nope", params: {} });
+    expect(unknown.error?.code).toBe(-32601);
+
+    const parse = await raw.request("{not json");
+    expect(parse.error?.code).toBe(-32700);
+    expect(parse.id).toBeNull();
+
+    const unknownTool = await raw.request({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "nope", arguments: {} },
+    });
+    expect(unknownTool.error?.code).toBe(-32602);
+
+    const missingQuery = await raw.request({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: { name: "search_web", arguments: {} },
+    });
+    expect(missingQuery.error?.code).toBe(-32602);
+
+    const wrongType = await raw.request({
+      jsonrpc: "2.0",
+      id: 5,
+      method: "tools/call",
+      params: { name: "search_web", arguments: { query: 42 } },
+    });
+    expect(wrongType.error?.code).toBe(-32602);
+
+    const badEnum = await raw.request({
+      jsonrpc: "2.0",
+      id: 6,
+      method: "tools/call",
+      params: { name: "search_web", arguments: { query: "q", engine: "nope" } },
+    });
+    expect(badEnum.error?.code).toBe(-32602);
+  }, 30000);
+
+  it("modern server/discover returns supportedVersions/capabilities/serverInfo and requires _meta on later requests", async () => {
+    const raw = await startRaw();
+    const discover = await raw.request({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "server/discover",
+      params: MODERN_META,
+    });
+    expect(discover.error).toBeUndefined();
+    expect(discover.result?.supportedVersions).toContain("2026-07-28");
+    expect(discover.result?.capabilities).toEqual({ tools: {} });
+    expect(discover.result?._meta?.serverInfo?.name).toBe("pi-research");
+    expect(discover.result?.resultType).toBe("complete");
+
+    const noMeta = await raw.request({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
+    expect(noMeta.error?.code).toBe(-32602);
+
+    const listed = await raw.request({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/list",
+      params: MODERN_META,
+    });
+    expect(listed.result?.resultType).toBe("complete");
+    expect(listed.result?.tools?.map((t: any) => t.name)).toEqual(["search_web"]);
+  }, 30000);
+
+  it("modern unsupported version is -32022 naming supported and requested; initialize after modern pin is -32022", async () => {
+    const raw = await startRaw();
+    await raw.request({ jsonrpc: "2.0", id: 1, method: "server/discover", params: MODERN_META });
+
+    const bad = await raw.request({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/list",
+      params: {
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion": "1900-01-01",
+          "io.modelcontextprotocol/clientCapabilities": {},
+        },
+      },
+    });
+    expect(bad.error?.code).toBe(-32022);
+    expect(bad.error?.data?.supported).toContain("2026-07-28");
+    expect(bad.error?.data?.requested).toBe("1900-01-01");
+
+    const init = await raw.request({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "raw", version: "1" },
+      },
+    });
+    expect(init.error?.code).toBe(-32022);
+  }, 30000);
+
+  it("server/discover on a legacy-pinned process is -32601", async () => {
+    const raw = await startRaw();
+    await raw.request({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "raw", version: "1" },
+      },
+    });
+    const discover = await raw.request({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "server/discover",
+      params: MODERN_META,
+    });
+    expect(discover.error?.code).toBe(-32601);
+  }, 30000);
+
+  it("stdin close exits the process", async () => {
+    const raw = await startRaw();
+    await raw.request({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "raw", version: "1" },
+      },
+    });
+    const exitCode = await Promise.race([
+      raw.closeStdin(),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("process did not exit on stdin close")), 10000),
+      ),
+    ]);
+    expect(exitCode).toBe(0);
+    closers.pop();
+  }, 30000);
+});
