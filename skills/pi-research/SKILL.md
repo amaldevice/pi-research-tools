@@ -1,6 +1,6 @@
 ---
 name: pi-research
-description: Research through `pi-research`. Use to find papers by topic (`search`); resolve a DOI, arXiv id, or paper URL to one record (`detail`); format a citation (`cite`); walk a paper's references/citations (`snowball`); download an arXiv PDF (`download`); search alphaXiv (`alpha`) or HuggingFace (`hf`); search the open web for pages that are not papers (`web`); read a known URL as text (`fetch`); render a JavaScript page in a browser (`fetch --browser`).
+description: Research through `pi-research`. Use to find papers by topic (`search`); resolve a DOI, arXiv id, or paper URL to one record (`detail`); format a citation (`cite`); walk a paper's references/citations (`snowball`); download an arXiv PDF (`download`); search alphaXiv (`alpha`) or HuggingFace (`hf`); search the open web for pages that are not papers (`web`); read a known URL as text (`fetch`); render a JavaScript page in a browser (`fetch --browser`); research a question needing many pages into one cited Digest (`deep`).
 ---
 
 # pi-research
@@ -11,19 +11,20 @@ If the command is missing, stop and tell the user to install it from the reposit
 
 ## Pick the command
 
-| Need                                 | Command                       |
-| ------------------------------------ | ----------------------------- |
-| Papers on a topic                    | `search`                      |
-| One full record for a known paper    | `detail <id>`                 |
-| Formatted reference                  | `cite <doi> --format <style>` |
-| Related work one hop out             | `snowball <doi>`              |
-| arXiv PDF on disk                    | `download <arxivId>`          |
-| alphaXiv search                      | `alpha`                       |
-| HuggingFace models, datasets, spaces | `hf`                          |
-| Web pages on a topic (not papers)    | `web "<query>"`               |
-| Text of a known URL                  | `fetch <url>`                 |
+| Need                                    | Command                       |
+| --------------------------------------- | ----------------------------- |
+| Papers on a topic                       | `search`                      |
+| One full record for a known paper       | `detail <id>`                 |
+| Formatted reference                     | `cite <doi> --format <style>` |
+| Related work one hop out                | `snowball <doi>`              |
+| arXiv PDF on disk                       | `download <arxivId>`          |
+| alphaXiv search                         | `alpha`                       |
+| HuggingFace models, datasets, spaces    | `hf`                          |
+| Web pages on a topic (not papers)       | `web "<query>"`               |
+| Text of a known URL                     | `fetch <url>`                 |
+| Question needing many pages, one Digest | `deep "<query>"`              |
 
-`search` = papers; `web` = pages that are not papers; `fetch` = text of a known URL.
+`search` = papers; `web` = pages that are not papers; `fetch` = text of a known URL; `deep` = many Sub-queries read into one bounded Digest of Passages.
 
 ## Steps
 
@@ -43,4 +44,5 @@ If the command is missing, stop and tell the user to install it from the reposit
 - `cite` and `snowball` take a DOI, and an arXiv id fails. For an arXiv-only paper, use its DataCite DOI `10.48550/arXiv.<id>`, for example `10.48550/arXiv.2005.11401`.
 - `download` writes to `~/Downloads/arxiv/`.
 - Optional environment variables raise limits: `CROSSREF_MAILTO` (your email), `OPENALEX_API_KEY`, `HF_TOKEN`. Every provider works without them.
-- Reference behind pointers: Payload/Rendering shapes, error kinds, and Engine states for `web`/`fetch` live in `docs/tool-contracts.md` (`search_web`, `fetch_page`); web Engine keys, `WEB_SEARCH_ENGINES`, `FETCH_PAGE_BROWSER_BIN`, and `agent-browser` setup live in the README `Configuration` section.
+- Reach for `deep` when the question needs pages read and ranked into evidence; keep `search`/`web`/`fetch` for one lookup each. `deep` takes `--depth quick|standard|deep`, repeatable `--queries`, `--sources web,academic`, `--max-chars`, and the `web` filter flags (`--domain`, `--exclude-domain`, `--recency`) — `--help` is the flag source; the Digest contract lives in `docs/tool-contracts.md` (`deep_research`). Judge a Digest by its Payload: `partial`/`partialReason`, `errors`, `skipped`, `truncated`.
+- Reference behind pointers: Payload/Rendering shapes, error kinds, and Engine states for `web`/`fetch` live in `docs/tool-contracts.md` (`search_web`, `fetch_page`, `deep_research`); web Engine keys, `WEB_SEARCH_ENGINES`, `FETCH_PAGE_BROWSER_BIN`, and `agent-browser` setup live in the README `Configuration` section.

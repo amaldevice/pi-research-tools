@@ -397,6 +397,141 @@ install steps; never a silent fallback to plain HTTP), `navigation`, `timeout`, 
 **CLI.** `pi-research fetch <url> [--max-chars N] [--browser] [--json]`.
 Exit codes: `0` success, `1` tool/runtime error, `2` usage error.
 
+## `deep_research`
+
+Researches a question through web search and academic search and returns a **Digest** (ADR 0007):
+ranked **Passages** (excerpts of at most about 400 characters) grouped under numbered sources.
+It reads pages itself — `fetch_page` stays the drill-down path — but never returns page text, and
+takes no `engine` and no `numResults`: `depth` decides how much work runs. Papers contribute
+their abstract only, never their PDF; a Paper with no abstract gives no Passage and counts as
+skipped. Web and academic Passages share one ranking, with at most 6 of the 12 Passages from
+either kind when both are present. `domains`/`excludeDomains` apply to web sources only;
+`recency` applies to Papers by `year` — the Payload `filters` field and a Rendering note say so.
+
+```ts
+parameters: Type.Object({
+  query:      Type.String({ description: "The question; Passages are scored against it." }),
+  depth:      Type.Optional(StringEnum(["quick", "standard", "deep"] as const,
+                { description: "Default 'standard'. Page caps 6 / 15 / 30." })),
+  queries:    Type.Optional(Type.Array(Type.String(),
+                { description: "Caller Sub-queries (at most 8); they run in full at any depth." })),
+  sources:    Type.Optional(Type.Array(StringEnum(["web", "academic"] as const),
+                { description: "Source kinds to search. Default both." })),
+  maxChars:   Type.Optional(Type.Number({ description: "Digest cap, both channels. Default 8000, max 30000." })),
+  domains:        Type.Optional(Type.Array(Type.String(), { description: "Web only." })),
+  excludeDomains: Type.Optional(Type.Array(Type.String(), { description: "Web only." })),
+  recency:    Type.Optional(StringEnum(["day", "week", "month", "year"] as const,
+                { description: "Undated results are kept." })),
+})
+
+export const DeepPassage = Type.Object({
+  text:    Type.String(),
+  source:  Type.Number({ description: "Number of the source in sources[]." }),
+  heading: Type.Optional(Type.String({ description: "Heading trail nearest the Passage." })),
+  date:    Type.Optional(Type.String({ description: "YYYY-MM-DD when the source is dated." })),
+});
+
+export const DeepSource = Type.Object({
+  number:  Type.Number(),
+  url:     Type.String(),
+  title:   Type.String(),
+  kind:    Type.String({ description: "'web' or 'academic'." }),
+  engine:  Type.Optional(Type.String({ description: "Web sources only." })),
+  status:  Type.Union([Type.Literal("read"), Type.Literal("snippet"),
+                      Type.Literal("failed"), Type.Literal("abstract")]),
+  snippet: Type.Optional(Type.String()),
+  reason:  Type.Optional(Type.String()),
+  authors: Type.Optional(Type.Array(Type.String(), { description: "Academic only: first three authors." })),
+  venue:   Type.Optional(Type.String()),
+  year:    Type.Optional(Type.Number()),
+  doi:     Type.Optional(Type.String({ description: "Academic only: bare DOI." })),
+  arxivId: Type.Optional(Type.String()),
+  providers: Type.Optional(Type.Array(Type.String(), { description: "Academic only." })),
+});
+
+outputSchema: Type.Object({
+  query:        Type.String(),
+  subQueries:   Type.Array(Type.Object({
+                  text:   Type.String(),
+                  origin: Type.Union([Type.Literal("caller"), Type.Literal("expanded")]),
+                })),
+  depth:        Type.String(),
+  sourceKinds:  Type.Array(Type.String(), { description: "Requested kinds: 'web' and/or 'academic'." }),
+  passages:     Type.Array(DeepPassage, { description: "Array order is the rank; no scores." }),
+  sources:      Type.Array(DeepSource),
+  skipped:      Type.Object({
+                  count:    Type.Number(),
+                  examples: Type.Array(Type.Object({
+                    url: Type.String(), title: Type.String(), reason: Type.String(),
+                  })),
+                }),
+  partial:      Type.Boolean(),
+  partialReason: Type.Optional(Type.String()),
+  errors:       Type.Array(Type.Object({
+                  engine: Type.Optional(Type.String()),
+                  kind:   Type.String(),
+                  message: Type.String(),
+                  hint:   Type.Optional(Type.String()),
+                })),
+  errorCount:   Type.Number({ description: "Total deduplicated errors; errors[] is capped at 5." }),
+  stats:        Type.Object({
+                  subQueries: Type.Number(),
+                  pagesAttempted: Type.Number(),
+                  pagesRead: Type.Number(),
+                  passages: Type.Number(),
+                  durationMs: Type.Number(),
+                }),
+  truncated:    Type.Boolean(),
+  droppedPassages: Type.Number(),
+  filters:      WebSearchFilters,
+  provenance:   Type.Literal("untrusted_web_data"),
+})
+```
+
+**Depth table** (mechanical Sub-query cap / pages read / wall clock / read concurrency / PDF
+pages per call / academic calls at most):
+
+| depth | Sub-queries | Pages | Wall clock | Concurrency | PDFs | Academic calls |
+|---|---|---|---|---|---|---|
+| `quick` | 1 | 6 | 20 s | 4 | 1 | 1 |
+| `standard` (default) | 3 | 15 | 60 s | 6 | 2 | 3 |
+| `deep` | 5 | 30 | 120 s | 8 | 3 | 4 |
+
+Caller `queries` always run in full regardless of the cap (at most 8). At `standard`/`deep`
+(mechanical expansion, `deep` adds a feedback round) Sub-queries are expanded from the question
+unless the caller supplied its own.
+
+**Caps.** Passage caps: at most 3 Passages per page, 5 per domain (web only), 6 per kind of the
+12 kept when both kinds are present. Both channels carry the whole Digest within `maxChars`
+(default 8,000, maximum 30,000): over the cap the lowest-ranked Passages are dropped whole —
+never cut mid-sentence — `truncated` is set and `droppedPassages` counted. PDFs contribute
+Passages only up to the per-depth PDF cap. Pages behind a *returned* Passage are stored in the
+shared in-memory page cache, so a later `fetch_page` for the same URL reads through it without
+network (only `deep_research` writes that cache; its lifetime is the process).
+
+**Rendering.** The untrusted-content banner, then a header line
+(`Query: … | depth: … | Sub-queries: … | Pages read: N | Ns`, plus `partial: <reason>` when
+partial; a `Note: domain filters apply to web sources only.` line when domain filters were set
+with academic sources included), then one block per contributing source in rank order —
+`### N. <title>` (academic: `authors (year), title, venue, [academic], DOI: …`), `URL: …`, then
+each Passage under an optional `§ <heading>` line — then `Not read: N skipped` and a hint to
+call `fetch_page` for a source in full. An empty result renders `No passages found.` with the
+Sub-queries searched; a failed call renders the headline error (ADR 0004 kind ranking), one line
+per error, and any failed sources.
+
+**Outcomes.** `isError` only when nothing was gathered and a failure occurred (including an
+invalid `sources`/`queries` selection, which renders as an error Digest); the Payload still
+comes back. `partial` is set — and named in `partialReason` and the Rendering header — only when
+the deadline hit, reading stopped for time, a Sub-query got no answer from any Engine or
+Provider, or a whole side degraded (academic: fewer than 3 Providers answered and fewer than
+3 Papers, or the academic call threw). A Fallback to another Engine, one Provider timing out,
+and individual blocked or oversize pages do not set `partial`; they still appear in `errors[]`
+and `sources[].status`. Progress goes through the host's update hook, one line per phase, and
+never enters the Payload.
+
+**CLI.** `pi-research deep <query> [--depth quick|standard|deep] [--queries Q]... [--sources web,academic] [--max-chars N] [--domain D]... [--exclude-domain D]... [--recency day|week|month|year] [--json]`.
+Exit codes: `0` success, `1` tool/runtime error, `2` usage error.
+
 ## `research_tools`
 
 The only tool the model sees directly. No `outputSchema` — its consumer is the model, not a script,
@@ -415,6 +550,7 @@ Hidden research tools (callable from codemode only):
 - hf_search              → tools.hf_search({ query: "Qwen3", type: "model" })
 - search_web             → tools.search_web({ query: "..." })
 - fetch_page             → tools.fetch_page({ url: "https://example.com" })
+- deep_research          → tools.deep_research({ query: "..." })
 - web_search             → tools.web_search({ query: "..." })
 - fetch_content          → tools.fetch_content({ url: "..." })
 - get_search_content     → tools.get_search_content({ ... })
@@ -424,3 +560,57 @@ Hidden research tools (callable from codemode only):
 `content` for every paper data tool renders at most 10 papers as `### N. title` / `URL:` / snippet, and
 appends one line per entry in `errors`. `search_web` uses the same numbered layout over its
 results (see its Rendering above); `fetch_page` renders its header plus content. `structuredContent` carries all fields regardless.
+
+## MCP server surface
+
+`pi-research mcp` (ADR 0008, ADR 0009) is a hand-rolled, stdio-only JSON-RPC server inside the
+CLI bundle — no MCP SDK at runtime, no HTTP/SSE transport, no daemon. It speaks both the legacy
+`initialize` handshake and the modern `server/discover` revision, and advertises only the
+`tools` capability. Setup snippets per client live in the README (`MCP server`); this section is
+the authoritative contract for the surface itself.
+
+**Tools.** By default it declares the core five — `search_web`, `fetch_page`, `deep_research`,
+`academic_search`, `paper_detail` — in that order, and `tools/list` for the core set stays under
+about 4,000 characters (short MCP-specific descriptions, at most 300 characters each; read-only,
+non-destructive, idempotent, open-world annotations on the core five). `pi-research mcp --tools
+<value>` widens the set: `all` declares all ten data tools, the groups `core`, `cite` and
+`snowball` (the latter two are their single tools), and individual tool names compose, deduplicated
+in canonical order. `download_paper` is reachable only via `all` or its own name, and is the one
+tool not annotated read-only (it writes a PDF).
+
+**One channel.** Every result is the Rendering in `content`, capped at 32,000 characters; the
+server sends no `structuredContent` and declares no `outputSchema` on any tool, so no client
+sees the same Digest twice. (The pi/CLI surfaces keep both channels; ADR 0007's "each channel
+carries the whole Digest" holds because the Rendering alone does.)
+
+**Errors.** A tool failure is a normal result with `isError: true` and the message as text —
+never a protocol error. An invalid argument (missing field, wrong type, unknown enum) or an
+unknown tool is a JSON-RPC `-32602` Invalid params error. Malformed JSON is `-32700`, an unknown
+method `-32601`. An unknown `--tools` value is a startup error: nonzero exit, the reason on
+stderr, no protocol output.
+
+**`fetch_page` here.** No `browser` parameter (launching a Chrome would break the memory
+targets below); `maxChars` defaults to 12,000 and is clamped to at most 30,000 before execution,
+not merely rejected by the schema.
+
+**Progress and cancellation.** A call carrying a progress token (legacy `_meta.progressToken`
+or the modern `io.modelcontextprotocol/progressToken`) gets one `notifications/progress` per
+phase line the tool reports, monotonic; without a token, no progress is sent. A
+`notifications/cancelled` aborts the call — a queued call cancelled before it starts never runs.
+Progress does not extend the clamp below.
+
+**Time clamp.** Every call's wall clock is clamped to `PI_RESEARCH_MCP_MAX_SECONDS` (default
+55 s), read per call; a positive integer overrides (120 or more restores a `deep_research`
+`deep`-depth clock), anything else falls back to 55 s with a note on stderr. This is below the
+60 s timeout several clients use, so a `standard` call fits instead of being abandoned at the
+edge. A deadline-hit `deep_research` therefore returns its partial Digest, not an error.
+
+**Lifecycle.** The client starts the process; the process exits on stdin close, `SIGTERM` or
+`SIGINT`, aborting in-flight (and queued) calls first with a short grace to settle. At most two
+`tools/call` run at once; the rest queue FIFO. A single input line over 1 MiB is rejected with
+`-32700` and discarded. Shutdown never writes partial responses.
+
+**Footprint targets** (ADR 0008; measured per release, see `docs/releasing.md`): idle RSS at
+most 64 MiB before first use (CI smoke asserts at most 96 MiB), at most 180 MiB after one page
+fetch and one `deep_research` (raised from 160 MiB in #119 after the real bundle measured
+169–170 MiB), first `tools/list` within 150 ms, idle CPU at most 0.5% over 60 seconds.

@@ -20,7 +20,8 @@
     "openalex",
     "crossref",
     "semantic-scholar",
-    "cli"
+    "cli",
+    "mcp"
   ],
   "description": "Academic research tools for pi: paper search across arXiv, Semantic Scholar, OpenAlex, GARUDA, and IEEE, plus GARUDA detail and arXiv PDF download",
   "type": "module",
