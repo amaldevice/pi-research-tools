@@ -133,6 +133,7 @@ Usage:
   pi-research download <paperId>
   pi-research fetch <url> [--max-chars N] [--browser]
   pi-research web <query> [--engine auto|${WEB_ENGINE_NAMES.join("|")}] [--num-results N] [--domain D]... [--exclude-domain D]... [--recency day|week|month|year]
+  pi-research mcp                Start the stdio MCP server (search_web only for now)
 
 Global flags:
   --json        Print the structured payload as pretty JSON instead of the rendering

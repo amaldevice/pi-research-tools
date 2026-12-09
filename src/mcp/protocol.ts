@@ -1,0 +1,284 @@
+/**
+ * Hand-rolled MCP protocol core (ADR 0008): one small interface —
+ * a parsed JSON-RPC message in, zero or more responses out. No I/O here;
+ * the stdio transport in server.ts owns framing. Later tickets widen the
+ * tool set behind the same McpToolDef shape.
+ */
+import { messageOf } from "../errors.js";
+
+export interface McpToolResult {
+  text: string;
+  isError: boolean;
+}
+
+export interface McpToolDef {
+  name: string;
+  description: string;
+  /** JSON Schema for the tool's arguments, reused from the tool definition. */
+  inputSchema: Record<string, unknown>;
+  annotations?: Record<string, unknown>;
+  execute(
+    id: string,
+    params: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<McpToolResult>;
+}
+
+export type JsonRpcId = string | number | null;
+
+export interface JsonRpcResponse {
+  jsonrpc: "2.0";
+  id: JsonRpcId;
+  result?: Record<string, unknown>;
+  error?: { code: number; message: string; data?: unknown };
+}
+
+const LEGACY_VERSIONS = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
+const MODERN_VERSIONS = ["2026-07-28"];
+const META_VERSION = "io.modelcontextprotocol/protocolVersion";
+const META_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities";
+
+const PARSE_ERROR = -32700;
+const INVALID_REQUEST = -32600;
+const METHOD_NOT_FOUND = -32601;
+const INVALID_PARAMS = -32602;
+const UNSUPPORTED_VERSION = -32022;
+
+type Era = "unpinned" | "legacy" | "modern";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Minimal JSON-Schema check for the keyword subset our tool schemas use. */
+export function validateAgainstSchema(
+  value: unknown,
+  schema: unknown,
+  path = "arguments",
+): string | null {
+  if (!isRecord(schema)) return null;
+  if (Array.isArray(schema.enum)) {
+    if (!schema.enum.some((option) => JSON.stringify(option) === JSON.stringify(value))) {
+      return `${path}: must be one of ${schema.enum.map(String).join(", ")}`;
+    }
+  }
+  if ("const" in schema && JSON.stringify(schema.const) !== JSON.stringify(value)) {
+    return `${path}: must equal ${JSON.stringify(schema.const)}`;
+  }
+  const type = schema.type;
+  if (type === "string") {
+    if (typeof value !== "string") return `${path}: expected string`;
+    if (typeof schema.minLength === "number" && value.length < schema.minLength)
+      return `${path}: shorter than minLength ${schema.minLength}`;
+    if (typeof schema.maxLength === "number" && value.length > schema.maxLength)
+      return `${path}: longer than maxLength ${schema.maxLength}`;
+  } else if (type === "number" || type === "integer") {
+    if (typeof value !== "number" || !Number.isFinite(value)) return `${path}: expected number`;
+    if (type === "integer" && !Number.isInteger(value)) return `${path}: expected integer`;
+    if (typeof schema.minimum === "number" && value < schema.minimum)
+      return `${path}: below minimum ${schema.minimum}`;
+    if (typeof schema.maximum === "number" && value > schema.maximum)
+      return `${path}: above maximum ${schema.maximum}`;
+  } else if (type === "boolean") {
+    if (typeof value !== "boolean") return `${path}: expected boolean`;
+  } else if (type === "array") {
+    if (!Array.isArray(value)) return `${path}: expected array`;
+    if (typeof schema.minItems === "number" && value.length < schema.minItems)
+      return `${path}: fewer than minItems ${schema.minItems}`;
+    if (typeof schema.maxItems === "number" && value.length > schema.maxItems)
+      return `${path}: more than maxItems ${schema.maxItems}`;
+    if (isRecord(schema.items)) {
+      for (let i = 0; i < value.length; i += 1) {
+        const error = validateAgainstSchema(value[i], schema.items, `${path}[${i}]`);
+        if (error) return error;
+      }
+    }
+  } else if (type === "object") {
+    if (!isRecord(value)) return `${path}: expected object`;
+    const properties = isRecord(schema.properties) ? schema.properties : {};
+    if (Array.isArray(schema.required)) {
+      for (const key of schema.required) {
+        if (typeof key === "string" && !(key in value))
+          return `${path}: missing required property '${key}'`;
+      }
+    }
+    if (schema.additionalProperties === false) {
+      for (const key of Object.keys(value)) {
+        if (!(key in properties)) return `${path}: unexpected property '${key}'`;
+      }
+    }
+    for (const [key, propSchema] of Object.entries(properties)) {
+      if (key in value) {
+        const error = validateAgainstSchema(value[key], propSchema, `${path}.${key}`);
+        if (error) return error;
+      }
+    }
+  } else if (type === "null") {
+    if (value !== null) return `${path}: expected null`;
+  }
+  return null;
+}
+
+export class McpProtocol {
+  private era: Era = "unpinned";
+  private readonly tools: McpToolDef[];
+  private readonly serverInfo: { name: string; version: string };
+
+  constructor(tools: McpToolDef[], serverInfo: { name: string; version: string }) {
+    this.tools = tools;
+    this.serverInfo = serverInfo;
+  }
+
+  private result(id: JsonRpcId, result: Record<string, unknown>): JsonRpcResponse {
+    if (this.era === "modern") result = { resultType: "complete", ...result };
+    return { jsonrpc: "2.0", id, result };
+  }
+
+  private error(id: JsonRpcId, code: number, message: string, data?: unknown): JsonRpcResponse {
+    const error: JsonRpcResponse["error"] = { code, message };
+    if (data !== undefined) error.data = data;
+    return { jsonrpc: "2.0", id, error };
+  }
+
+  private unsupported(id: JsonRpcId, requested: unknown): JsonRpcResponse {
+    return this.error(id, UNSUPPORTED_VERSION, "Unsupported protocol version", {
+      supported: [...MODERN_VERSIONS],
+      requested: typeof requested === "string" ? requested : null,
+    });
+  }
+
+  /**
+   * Handles one parsed message. Notifications return no responses.
+   * A request on a modern-pinned connection must carry the _meta envelope;
+   * missing fields are -32602 and an unknown version is -32022.
+   */
+  async handle(message: unknown): Promise<JsonRpcResponse[]> {
+    if (!isRecord(message) || message.jsonrpc !== "2.0" || typeof message.method !== "string") {
+      const id = isRecord(message) && "id" in message ? (message.id as JsonRpcId) : null;
+      return [this.error(id, INVALID_REQUEST, "Invalid Request")];
+    }
+    const isNotification = !("id" in message) || message.id === undefined;
+    const id = (message.id ?? null) as JsonRpcId;
+    const method = message.method;
+    const params = isRecord(message.params) ? message.params : {};
+    const meta = isRecord(params._meta) ? params._meta : undefined;
+    const metaVersion = meta?.[META_VERSION];
+
+    if (isNotification) {
+      if (method === "notifications/initialized" && this.era === "unpinned") this.era = "legacy";
+      return [];
+    }
+
+    if (method === "initialize") {
+      if (this.era === "modern") return [this.unsupported(id, params.protocolVersion)];
+      this.era = "legacy";
+      const requested = typeof params.protocolVersion === "string" ? params.protocolVersion : "";
+      return [
+        this.result(id, {
+          protocolVersion: LEGACY_VERSIONS.includes(requested) ? requested : "2025-11-25",
+          capabilities: { tools: {} },
+          serverInfo: this.serverInfo,
+        }),
+      ];
+    }
+
+    if (method === "server/discover") {
+      if (this.era === "legacy") return [this.error(id, METHOD_NOT_FOUND, "Method not found")];
+      if (metaVersion !== undefined && !MODERN_VERSIONS.includes(metaVersion as string)) {
+        return [this.unsupported(id, metaVersion)];
+      }
+      this.era = "modern";
+      return [
+        this.result(id, {
+          supportedVersions: [...MODERN_VERSIONS],
+          capabilities: { tools: {} },
+          ttlMs: 0,
+          cacheScope: "private",
+          _meta: { serverInfo: this.serverInfo },
+        }),
+      ];
+    }
+
+    // All other requests: a modern request is one on a modern-pinned
+    // connection or carrying a protocolVersion in _meta.
+    const isModern = this.era === "modern" || metaVersion !== undefined;
+    if (isModern) {
+      if (typeof metaVersion !== "string" || !(META_CAPABILITIES in (meta ?? {}))) {
+        return [this.error(id, INVALID_PARAMS, "Missing required _meta fields for modern request")];
+      }
+      if (!MODERN_VERSIONS.includes(metaVersion)) return [this.unsupported(id, metaVersion)];
+      this.era = "modern";
+    }
+
+    switch (method) {
+      case "ping":
+        if (isModern) return [this.error(id, METHOD_NOT_FOUND, "Method not found")];
+        return [this.result(id, {})];
+      case "tools/list":
+        return [
+          this.result(id, {
+            tools: this.listTools(),
+            ...(isModern ? { ttlMs: 0, cacheScope: "private" } : {}),
+          }),
+        ];
+      case "tools/call":
+        return [await this.callTool(id, params)];
+      default:
+        return [this.error(id, METHOD_NOT_FOUND, "Method not found")];
+    }
+  }
+
+  private listTools(): Array<Record<string, unknown>> {
+    return this.tools.map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      inputSchema: tool.inputSchema,
+      ...(tool.annotations ? { annotations: tool.annotations } : {}),
+    }));
+  }
+
+  private async callTool(id: JsonRpcId, params: Record<string, unknown>): Promise<JsonRpcResponse> {
+    const name = params.name;
+    if (typeof name !== "string" || name.length === 0) {
+      return this.error(id, INVALID_PARAMS, "tools/call requires a tool name");
+    }
+    const tool = this.tools.find((candidate) => candidate.name === name);
+    if (!tool) return this.error(id, INVALID_PARAMS, `Tool ${name} not found`);
+    const args = params.arguments === undefined ? {} : params.arguments;
+    if (!isRecord(args))
+      return this.error(id, INVALID_PARAMS, "tools/call arguments must be an object");
+    const validationError = validateAgainstSchema(args, tool.inputSchema);
+    if (validationError)
+      return this.error(
+        id,
+        INVALID_PARAMS,
+        `Invalid arguments for tool ${name}: ${validationError}`,
+      );
+
+    let outcome: McpToolResult;
+    try {
+      outcome = await tool.execute(String(id), args);
+    } catch (error) {
+      outcome = { text: messageOf(error), isError: true };
+    }
+    return this.result(id, {
+      content: [{ type: "text", text: outcome.text }],
+      isError: outcome.isError,
+    });
+  }
+}
+
+/** Parses one stdio line; bad JSON is a JSON-RPC parse error (id null). */
+export function parseLine(line: string): { message?: unknown; parseError?: JsonRpcResponse } {
+  try {
+    return { message: JSON.parse(line) as unknown };
+  } catch {
+    return {
+      parseError: {
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: PARSE_ERROR, message: "Parse error" },
+      },
+    };
+  }
+}
