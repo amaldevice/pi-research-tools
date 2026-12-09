@@ -27,6 +27,7 @@ export type ToolMap = {
   download: CliTool;
   fetch: CliTool;
   web: CliTool;
+  deep: CliTool;
 };
 
 export interface CliOutput {
@@ -117,6 +118,15 @@ const SPECS = {
       { flag: "--recency", key: "recency", kind: "string", values: RECENCIES },
     ],
   },
+  deep: {
+    arg: { name: "query", key: "query" },
+    options: [
+      { flag: "--max-chars", key: "maxChars", kind: "number" },
+      { flag: "--domain", key: "domains", kind: "repeatable-string" },
+      { flag: "--exclude-domain", key: "excludeDomains", kind: "repeatable-string" },
+      { flag: "--recency", key: "recency", kind: "string", values: RECENCIES },
+    ],
+  },
 } satisfies Record<string, CmdSpec>;
 
 type Command = keyof typeof SPECS;
@@ -133,6 +143,7 @@ Usage:
   pi-research download <paperId>
   pi-research fetch <url> [--max-chars N] [--browser]
   pi-research web <query> [--engine auto|${WEB_ENGINE_NAMES.join("|")}] [--num-results N] [--domain D]... [--exclude-domain D]... [--recency day|week|month|year]
+  pi-research deep <query> [--max-chars N] [--domain D]... [--exclude-domain D]... [--recency day|week|month|year]
 
 Global flags:
   --json        Print the structured payload as pretty JSON instead of the rendering
@@ -216,6 +227,7 @@ async function defaultTools(): Promise<ToolMap> {
     { downloadPaperTool },
     { fetchPageTool },
     { searchWebTool },
+    { deepResearchTool },
   ] = await Promise.all([
     import("./tools/academic-search.js"),
     import("./tools/paper-detail.js"),
@@ -226,6 +238,7 @@ async function defaultTools(): Promise<ToolMap> {
     import("./tools/download-paper.js"),
     import("./tools/fetch-page.js"),
     import("./tools/search-web.js"),
+    import("./tools/deep-research.js"),
   ]);
   return {
     search: academicSearchTool,
@@ -237,6 +250,7 @@ async function defaultTools(): Promise<ToolMap> {
     download: downloadPaperTool,
     fetch: fetchPageTool,
     web: searchWebTool,
+    deep: deepResearchTool,
   };
 }
 
