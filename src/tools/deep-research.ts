@@ -52,12 +52,11 @@ export type DeepSourceKind = "web" | "academic";
  */
 export function resolveSources(value: unknown): DeepSourceKind[] | null {
   if (value === undefined || value === null) return ["web", "academic"];
+  if (typeof value !== "string" && !Array.isArray(value)) return null;
   const tokens: string[] =
     typeof value === "string"
       ? value.split(",")
-      : Array.isArray(value)
-        ? value.map((v) => String(v))
-        : [String(value)];
+      : value.map((v) => (typeof v === "string" ? v : ""));
   const kinds = new Set<DeepSourceKind>();
   for (const raw of tokens) {
     const token = raw.trim().toLowerCase();
