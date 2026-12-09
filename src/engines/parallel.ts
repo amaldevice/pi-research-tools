@@ -1,14 +1,12 @@
-import { clean } from "../text.js";
 import type { EngineErrorKind, WebResult } from "../types.js";
 import {
   EngineFailure,
   parseRetryAfterMs,
   type EngineSearchRequest,
   type WebEngine,
-} from "./exa.js";
+} from "./types.js";
+import { canonicalUrlKey, publishedDateFrom, truncateSnippet } from "./shared.js";
 import { recencyCutoff } from "./filters.js";
-
-const SNIPPET_MAX_CHARS = 600;
 
 /**
  * Parallel's kind per status (docs/research/keyed-engine-contracts.md, P3):
@@ -19,8 +17,7 @@ function kindForStatus(status: number): EngineErrorKind {
   if (status === 401) return "auth";
   if (status === 402) return "quota";
   if (status === 429) return "rate_limit";
-  if (status === 408 || status === 500 || status === 502 || status === 503) return "transient";
-  if (status >= 500) return "transient";
+  if (status === 408 || status >= 500) return "transient";
   return "config";
 }
 
@@ -48,13 +45,11 @@ function snippetOf(result: Record<string, unknown>): string {
     : typeof result.excerpts === "string"
       ? result.excerpts
       : "";
-  return clean(text).slice(0, SNIPPET_MAX_CHARS);
+  return truncateSnippet(text);
 }
 
 function publishedDateOf(result: Record<string, unknown>): string | undefined {
-  const raw = result.publish_date;
-  if (typeof raw !== "string") return undefined;
-  return /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : undefined;
+  return publishedDateFrom(result.publish_date);
 }
 
 async function parallelSearch(request: EngineSearchRequest): Promise<WebResult[]> {
@@ -114,8 +109,8 @@ async function parallelSearch(request: EngineSearchRequest): Promise<WebResult[]
     if (!entry || typeof entry !== "object") continue;
     const result = entry as Record<string, unknown>;
     const url = typeof result.url === "string" ? result.url.trim() : "";
-    if (!url || seen.has(url)) continue;
-    seen.add(url);
+    if (!url || seen.has(canonicalUrlKey(url))) continue;
+    seen.add(canonicalUrlKey(url));
     const publishedDate = publishedDateOf(result);
     mapped.push({
       title: typeof result.title === "string" && result.title ? result.title : url,

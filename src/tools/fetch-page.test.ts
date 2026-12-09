@@ -99,6 +99,10 @@ beforeAll(async () => {
         return send(403, "forbidden", "text/plain");
       case "/binary":
         return send(200, Buffer.from([0x89, 0x50]), "image/png");
+      case "/no-content-type":
+        // Deliberately no content-type header (S7): must error naming it missing.
+        res.writeHead(200, {});
+        return res.end(Buffer.from([0x89, 0x50, 0x00, 0x01]));
       case "/html-docs":
         return send(
           200,
@@ -260,6 +264,12 @@ describe("fetch_page text routing", () => {
   it("decompresses gzipped bodies", async () => {
     const payload = payloadOf(await testTool().execute("t", { url: `${base}/gzip` }));
     expect(payload.content).toBe(LONG);
+  });
+
+  it("errors naming a missing content-type instead of defaulting to text/plain (S7)", async () => {
+    const result = await testTool().execute("t", { url: `${base}/no-content-type` });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("(missing)");
   });
 
   it("names unsupported content types in the error", async () => {

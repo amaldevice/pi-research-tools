@@ -83,6 +83,17 @@ describe("search_web with Exa", () => {
     expect(text).toContain("URL: https://example.com/a");
   });
 
+  it("collapses trailing-slash/fragment/default-port URL variants in one answer (S1)", async () => {
+    stubExa([
+      { title: "One", url: "https://example.com/a", text: "one" },
+      { title: "Slash", url: "https://EXAMPLE.com:443/a/", text: "dup" },
+      { title: "Frag", url: "https://example.com/a#section", text: "dup" },
+      { title: "Two", url: "https://example.com/b", text: "two" },
+    ]);
+    const result = await searchWebTool.execute("c", { query: "q" });
+    expect(result.structuredContent?.results.map((r) => r.title)).toEqual(["One", "Two"]);
+  });
+
   it("defaults to 10 results and caps numResults at 20", async () => {
     const fetchMock = stubExa([]);
     await searchWebTool.execute("c", { query: "q" });

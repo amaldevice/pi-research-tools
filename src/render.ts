@@ -1,16 +1,24 @@
-import { ENGINE_ERROR_KINDS, type Paper, type ProviderError, type WebSearchPayload } from "./types.js";
+import {
+  ENGINE_ERROR_KINDS,
+  type Paper,
+  type ProviderError,
+  type WebSearchPayload,
+} from "./types.js";
+import { engineByName } from "./engines/registry.js";
 import { renderErrors } from "./errors.js";
 
 /** One action hint per failed Engine, keyed by its error kind (ADR 0004 ranking below). */
 function hintFor(fallback: WebSearchPayload["fallbacks"][number]): string {
-  const envVar = /set ([A-Z][A-Z0-9_]*) to use/.exec(fallback.message)?.[1];
-  const setVar = /set ([A-Z][A-Z0-9_]*)\b/.exec(fallback.message)?.[1];
+  // T5: the env var comes from the Engine registry, not regex over prose.
+  // It is only cited for `config` when the failure message actually names
+  // that var (e.g. SearXNG's SEARXNG_URL), so unrelated config errors stay generic.
+  const envVar = engineByName(fallback.engine)?.envVar;
   switch (fallback.kind) {
     case "auth":
       return envVar ? `set ${envVar}` : "set a valid API key for this Engine";
     case "config":
-      return setVar
-        ? `fix this Engine's configuration; set ${setVar} correctly`
+      return envVar && fallback.message.includes(envVar)
+        ? `fix this Engine's configuration; set ${envVar} correctly`
         : "fix this Engine's configuration";
     case "quota":
       return "wait for the quota to reset, or set a key with quota";
@@ -61,7 +69,7 @@ export function renderWebSearch(payload: WebSearchPayload): string {
   if (!payload.engine) {
     // Headline: the most actionable kind first (auth, config, quota,
     // rate_limit, blocked, transient, network), then one hint per Engine.
-    const headline = payload.fallbacks.reduce<typeof payload.fallbacks[number] | undefined>(
+    const headline = payload.fallbacks.reduce<(typeof payload.fallbacks)[number] | undefined>(
       (best, f) =>
         !best ||
         ENGINE_ERROR_KINDS.indexOf(f.kind as (typeof ENGINE_ERROR_KINDS)[number]) <
@@ -77,9 +85,7 @@ export function renderWebSearch(payload: WebSearchPayload): string {
     );
     lines.push("");
     lines.push(
-      ...payload.fallbacks.map(
-        (f) => `[${f.engine}] ${f.message} (${f.kind}) — ${hintFor(f)}`,
-      ),
+      ...payload.fallbacks.map((f) => `[${f.engine}] ${f.message} (${f.kind}) — ${hintFor(f)}`),
     );
     return lines.join("\n").trim();
   }

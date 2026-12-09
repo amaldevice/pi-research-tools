@@ -5,9 +5,9 @@ import {
   parseRetryAfterMs,
   type EngineSearchRequest,
   type WebEngine,
-} from "./exa.js";
+} from "./types.js";
+import { canonicalUrlKey, truncateSnippet } from "./shared.js";
 
-const SNIPPET_MAX_CHARS = 600;
 const ENDPOINT = "https://mcp.exa.ai/mcp";
 const RATE_LIMITED_TEXT_PREFIX = "You've hit Exa's free MCP rate limit";
 
@@ -126,13 +126,13 @@ function parseResultText(text: string, numResults: number): WebResult[] {
   const flush = () => {
     if (!current) return;
     const url = current.url.trim();
-    if (url && !seen.has(url)) {
-      seen.add(url);
+    if (url && !seen.has(canonicalUrlKey(url))) {
+      seen.add(canonicalUrlKey(url));
       const publishedDate = publishedDateOf(current.published);
       mapped.push({
         title: current.title.trim() || url,
         url,
-        snippet: clean(current.snippetLines.join(" ")).slice(0, SNIPPET_MAX_CHARS),
+        snippet: truncateSnippet(current.snippetLines.join(" ")),
         engine: "exa-mcp",
         ...(publishedDate ? { publishedDate } : {}),
       });

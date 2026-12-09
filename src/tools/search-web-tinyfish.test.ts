@@ -173,6 +173,41 @@ describe("search_web with TinyFish (#71)", () => {
     ]);
   });
 
+  it("collapses trailing-slash URL variants in one answer (S1)", async () => {
+    stubTinyfish(() =>
+      json({
+        results: [
+          tinyfishResult("https://example.com/a", { title: "One" }),
+          tinyfishResult("https://example.com/a/", { title: "Dup" }),
+        ],
+      }),
+    );
+    const result = await searchWebTool.execute("c", { query: "q", engine: "tinyfish" });
+    expect(result.structuredContent?.results.map((r) => r.title)).toEqual(["One"]);
+  });
+
+  // Research basis (keyed-engine-contracts.md F3 row 2): the daily-allowance 429
+  // carries details.window_seconds 86400 and NO Retry-After; the per-minute 429
+  // carries window_seconds 60 WITH Retry-After. So window 86400 alone (no
+  // Retry-After) is quota, but window 86400 WITH Retry-After is rate_limit (S5).
+  it("maps a 429 with window_seconds 86400 and no Retry-After to quota (F3 daily row)", async () => {
+    stubTinyfish(() =>
+      json(errorBody("RATE_LIMIT_EXCEEDED", "daily window used", { window_seconds: 86400 }), 429),
+    );
+    const result = await searchWebTool.execute("c", { query: "q", engine: "tinyfish" });
+    expect(result.structuredContent?.fallbacks[0]).toMatchObject({ kind: "quota" });
+  });
+
+  it("maps a 429 with Retry-After to rate_limit even when window_seconds is 86400 (S5)", async () => {
+    stubTinyfish(() =>
+      json(errorBody("RATE_LIMIT_EXCEEDED", "slow down", { window_seconds: 86400 }), 429, {
+        "retry-after": "30",
+      }),
+    );
+    const result = await searchWebTool.execute("c", { query: "q", engine: "tinyfish" });
+    expect(result.structuredContent?.fallbacks[0]).toMatchObject({ kind: "rate_limit" });
+  });
+
   it("maps any other bare 429 to rate_limit (spec #60)", async () => {
     stubTinyfish(() => json(errorBody("RATE_LIMIT_EXCEEDED", "upstream throttled"), 429));
 

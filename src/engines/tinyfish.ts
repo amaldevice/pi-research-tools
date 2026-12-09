@@ -1,22 +1,23 @@
-import { clean } from "../text.js";
 import type { EngineErrorKind, WebResult } from "../types.js";
 import {
   EngineFailure,
   parseRetryAfterMs,
   type EngineSearchRequest,
   type WebEngine,
-} from "./exa.js";
+} from "./types.js";
+import { canonicalUrlKey, publishedDateFrom, truncateSnippet } from "./shared.js";
 import { recencyCutoff } from "./filters.js";
 
-const SNIPPET_MAX_CHARS = 600;
 const ENDPOINT = "https://api.search.tinyfish.ai";
 
 /**
  * TinyFish's kind per status (docs/research/keyed-engine-contracts.md, F3):
  * branch on status first, except 429, which TinyFish reuses for both the
- * per-minute rate limit and the daily free allowance. A 429 that reports
- * `free_allowance_exhausted` (and carries no `Retry-After`) is quota; any
- * other 429 is rate_limit (spec #60).
+ * per-minute rate limit and the daily free allowance. F3 documents the daily
+ * 429 as `details.reason: "free_allowance_exhausted"` with
+ * `window_seconds: 86400` and NO `Retry-After` (S5): quota only on that
+ * exhausted signal without `Retry-After`; a 429 carrying `Retry-After` is
+ * rate_limit, as is a bare 429 with no details.
  */
 function kindFor(response: Response, body: unknown): EngineErrorKind {
   const { status } = response;
@@ -24,7 +25,9 @@ function kindFor(response: Response, body: unknown): EngineErrorKind {
   if (status === 402) return "quota";
   if (status === 429) {
     const details = errorDetails(body);
-    if (details?.reason === "free_allowance_exhausted" || details?.window_seconds === 86400) {
+    const exhausted =
+      details?.reason === "free_allowance_exhausted" || details?.window_seconds === 86400;
+    if (exhausted && !response.headers.get("retry-after")) {
       return "quota";
     }
     return "rate_limit";
@@ -57,13 +60,11 @@ function errorMessage(body: unknown, status: number): string {
 
 function snippetOf(result: Record<string, unknown>): string {
   const text = typeof result.snippet === "string" ? result.snippet : "";
-  return clean(text).slice(0, SNIPPET_MAX_CHARS);
+  return truncateSnippet(text);
 }
 
 function publishedDateOf(result: Record<string, unknown>): string | undefined {
-  const raw = result.date;
-  if (typeof raw !== "string") return undefined;
-  return /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : undefined;
+  return publishedDateFrom(result.date);
 }
 
 async function tinyfishSearch(request: EngineSearchRequest): Promise<WebResult[]> {
@@ -121,8 +122,8 @@ async function tinyfishSearch(request: EngineSearchRequest): Promise<WebResult[]
     if (!entry || typeof entry !== "object") continue;
     const result = entry as Record<string, unknown>;
     const urlValue = typeof result.url === "string" ? result.url.trim() : "";
-    if (!urlValue || seen.has(urlValue)) continue;
-    seen.add(urlValue);
+    if (!urlValue || seen.has(canonicalUrlKey(urlValue))) continue;
+    seen.add(canonicalUrlKey(urlValue));
     const publishedDate = publishedDateOf(result);
     mapped.push({
       title: typeof result.title === "string" && result.title ? result.title : urlValue,

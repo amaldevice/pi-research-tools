@@ -106,29 +106,33 @@ export async function searchWeb(params: WebSearchParams): Promise<{
 
     const key = engine.envVar ? process.env[engine.envVar]?.trim() : undefined;
     if (engine.envVar && !key) {
-      payload.fallbacks.push({
-        engine: name,
-        kind: "auth",
-        message: `${engine.envVar} is not set; set ${engine.envVar} to use the ${name} engine`,
-      });
+      // S4 (#60 Payload: fallbacks are "one per Engine that failed before the
+      // answer"): an Engine skipped for no_key was never attempted, so in
+      // `auto` it gets no Fallback entry. A NAMED Engine's refusal is the
+      // call's error itself and is preserved.
+      if (named) {
+        payload.fallbacks.push({
+          engine: name,
+          kind: "auth",
+          message: `${engine.envVar} is not set; set ${engine.envVar} to use the ${name} engine`,
+        });
+      }
       continue;
     }
 
     const state = engineState(name);
     if (state?.state === "disabled_for_session") {
-      payload.fallbacks.push({
-        engine: name,
-        kind: state.kind,
-        message: `${name} is disabled_for_session (${state.kind}): ${state.message}`,
-      });
+      if (named) {
+        payload.fallbacks.push({
+          engine: name,
+          kind: state.kind,
+          message: `${name} is disabled_for_session (${state.kind}): ${state.message}`,
+        });
+      }
       continue;
     }
     if (state?.state === "cooling_down" && !named) {
-      payload.fallbacks.push({
-        engine: name,
-        kind: state.kind,
-        message: `${name} is cooling_down (${state.kind}) until ${new Date(state.until ?? 0).toISOString()}: ${state.message}`,
-      });
+      // S4: skipped while cooling_down — never attempted, no Fallback entry.
       continue;
     }
 
@@ -202,9 +206,10 @@ export async function searchWeb(params: WebSearchParams): Promise<{
     }
   }
 
-  if (!named && candidates.length === 0) {
-    // Every requested Engine is known but has no adapter yet (#70-#74): say
-    // what to set instead of failing with no Fallbacks at all.
+  if (payload.fallbacks.length === 0 && payload.tried.length === 0 && !emptyAnswerer) {
+    // Nothing was attempted and nothing failed (every candidate was skipped,
+    // e.g. nothing configured — S4 preserves the env-var listing for this
+    // case): say what to set instead of failing with no Fallbacks at all.
     payload.fallbacks.push({
       engine: "auto",
       kind: "config",
@@ -212,6 +217,12 @@ export async function searchWeb(params: WebSearchParams): Promise<{
     });
   }
 
+  // S6 pinned semantics for a mixed fail+empty chain (no results anywhere):
+  // success. #60 Payload: `engine` is "who answered, or null when every
+  // Engine failed" and "An all-empty answer is a success with no results";
+  // an Engine that answered empty did not fail, so the empty answerer is
+  // `engine`, attempted failures remain in `fallbacks`, and rendering shows
+  // "Answered by <empty> after <attempted failures>" then "No results found."
   if (emptyAnswerer) {
     payload.engine = emptyAnswerer;
     payload.results = [];

@@ -13,10 +13,7 @@ export interface EngineTransition {
 }
 
 /** The authoritative transition table from ADR 0004. */
-export function transitionForKind(
-  kind: EngineErrorKind,
-  retryAfterMs?: number,
-): EngineTransition {
+export function transitionForKind(kind: EngineErrorKind, retryAfterMs?: number): EngineTransition {
   switch (kind) {
     case "auth":
     case "config":

@@ -1,70 +1,15 @@
-import { clean } from "../text.js";
-import type { EngineErrorKind, RecencyFilter, WebResult } from "../types.js";
+import type { EngineErrorKind, WebResult } from "../types.js";
 import { recencyCutoff } from "./filters.js";
+import { canonicalUrlKey, publishedDateFrom, truncateSnippet } from "./shared.js";
+import {
+  EngineFailure,
+  parseRetryAfterMs,
+  type EngineSearchRequest,
+  type WebEngine,
+} from "./types.js";
 
-/** A web search Engine failure, already classified by the Engine's adapter (#60, ADR 0004). */
-export class EngineFailure extends Error {
-  readonly engine: string;
-  readonly kind: EngineErrorKind;
-  readonly retryAfterMs?: number;
-
-  constructor(engine: string, kind: EngineErrorKind, message: string, retryAfterMs?: number) {
-    super(message);
-    this.name = "EngineFailure";
-    this.engine = engine;
-    this.kind = kind;
-    this.retryAfterMs = retryAfterMs;
-  }
-}
-
-export interface EngineSearchRequest {
-  query: string;
-  numResults: number;
-  /** Normalized include domains (see engines/filters.ts); empty/absent = no filter. */
-  domains?: string[];
-  /** Normalized exclude domains; empty/absent = no filter. */
-  excludeDomains?: string[];
-  recency?: RecencyFilter;
-  signal?: AbortSignal;
-}
-
-/**
- * Native filter support an Engine adapter declares (#67 seam for #70-#74):
- * "native" = send the filter to the Engine; "none" = rely on the client-side
- * re-application in web-search.ts (domains are then recorded as `client`,
- * recency as `partial`, since undated results are kept).
- */
-export interface EngineFilterSupport {
-  domains: "native" | "none";
-  recency: "native" | "none";
-}
-
-/** One web search Engine. Adding an Engine is one adapter plus one registry entry. */
-export interface WebEngine {
-  name: string;
-  /** Env var holding the key, read on every call; absent for keyless Engines. */
-  envVar?: string;
-  filters: EngineFilterSupport;
-  /**
-   * Per-recency override (#72): an Engine may support some recency windows
-   * natively but not others (SearXNG has no `week`). Returning "none" for a
-   * window records it as `partial` in the Payload.
-   */
-  recencySupport?: (recency: RecencyFilter) => "native" | "none";
-  search: (request: EngineSearchRequest) => Promise<WebResult[]>;
-}
-
-const SNIPPET_MAX_CHARS = 600;
-
-/** `Retry-After` as milliseconds: seconds, or an HTTP date. Shared by Engine adapters. */
-export function parseRetryAfterMs(response: Response): number | undefined {
-  const raw = response.headers.get("retry-after")?.trim();
-  if (!raw) return undefined;
-  const seconds = Number(raw);
-  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
-  const at = Date.parse(raw);
-  return Number.isNaN(at) ? undefined : Math.max(0, at - Date.now());
-}
+export type { EngineFilterSupport, EngineSearchRequest, WebEngine } from "./types.js";
+export { EngineFailure, parseRetryAfterMs } from "./types.js";
 
 /** Exa's kind per status (docs/research/keyed-engine-contracts.md, E2): branch on status first. */
 function kindForStatus(status: number): EngineErrorKind {
@@ -92,13 +37,11 @@ function snippetOf(result: Record<string, unknown>): string {
       : "") ||
     (typeof result.summary === "string" && result.summary) ||
     "";
-  return clean(text).slice(0, SNIPPET_MAX_CHARS);
+  return truncateSnippet(text);
 }
 
 function publishedDateOf(result: Record<string, unknown>): string | undefined {
-  const raw = result.publishedDate;
-  if (typeof raw !== "string") return undefined;
-  return /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : undefined;
+  return publishedDateFrom(result.publishedDate);
 }
 
 async function exaSearch(request: EngineSearchRequest): Promise<WebResult[]> {
@@ -155,8 +98,8 @@ async function exaSearch(request: EngineSearchRequest): Promise<WebResult[]> {
     if (!entry || typeof entry !== "object") continue;
     const result = entry as Record<string, unknown>;
     const url = typeof result.url === "string" ? result.url.trim() : "";
-    if (!url || seen.has(url)) continue;
-    seen.add(url);
+    if (!url || seen.has(canonicalUrlKey(url))) continue;
+    seen.add(canonicalUrlKey(url));
     const publishedDate = publishedDateOf(result);
     mapped.push({
       title: typeof result.title === "string" && result.title ? result.title : url,

@@ -5,6 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { messageOf } from "../errors.js";
 import { isBlockedAddress as defaultBlockedCheck } from "./address-policy.js";
 import { validateUrl, type BlockedAddressCheck } from "./http-client.js";
 
@@ -67,10 +68,6 @@ export function classifyBrowserFailure(message: string): BrowserFailureKind {
 
 function browserError(kind: BrowserFailureKind, detail: string): Error {
   return new Error(`agent-browser ${kind}: ${detail}`);
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 export interface BrowserFetchResult {
@@ -306,11 +303,11 @@ async function defaultResolveHost(hostname: string): Promise<string[]> {
   return new Promise<string[]>((resolve, reject) => {
     dnsLookup(hostname, { all: true }, ((err: unknown, address: unknown) => {
       if (err) {
-        reject(err instanceof Error ? err : new Error(String(err)));
+        reject(err instanceof Error ? err : new Error(messageOf(err)));
         return;
       }
       const records = address as { address: string }[];
-      resolve(records.map((record) => record.address));
+      resolve(records.map((record) => String(record.address)));
     }) as never);
   });
 }

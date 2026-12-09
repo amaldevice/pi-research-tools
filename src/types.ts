@@ -120,17 +120,32 @@ export const WebResult = Type.Object({
 });
 export type WebResult = Static<typeof WebResult>;
 
+const engineErrorKind = Type.Union([
+  Type.Literal("auth"),
+  Type.Literal("config"),
+  Type.Literal("quota"),
+  Type.Literal("rate_limit"),
+  Type.Literal("blocked"),
+  Type.Literal("transient"),
+  Type.Literal("network"),
+]);
+
 /** One Engine that failed before the answer (or, on total failure, every Engine that was tried). */
 export const FallbackEntry = Type.Object({
   engine: Type.String(),
-  kind: Type.String(),
+  kind: engineErrorKind,
   message: Type.String(),
 });
 export type FallbackEntry = Static<typeof FallbackEntry>;
 
 export const WebSearchFilters = Type.Object({
-  domains: Type.String({ description: "native | client | none" }),
-  recency: Type.String({ description: "native | client | partial | none" }),
+  domains: Type.Union([Type.Literal("native"), Type.Literal("client"), Type.Literal("none")]),
+  recency: Type.Union([
+    Type.Literal("native"),
+    Type.Literal("client"),
+    Type.Literal("partial"),
+    Type.Literal("none"),
+  ]),
 });
 export type WebSearchFilters = Static<typeof WebSearchFilters>;
 
@@ -144,6 +159,6 @@ export const WebSearchPayload = Type.Object({
   fallbacks: Type.Array(FallbackEntry),
   tried: Type.Array(Type.String(), { description: "Engines tried, in order." }),
   filters: WebSearchFilters,
-  provenance: Type.String(),
+  provenance: Type.Literal("untrusted_web_data"),
 });
 export type WebSearchPayload = Static<typeof WebSearchPayload>;
