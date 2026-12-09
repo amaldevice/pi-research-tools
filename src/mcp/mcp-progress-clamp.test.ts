@@ -1,6 +1,13 @@
-import { describe, expect, it, vi } from "vitest";
+import { PassThrough } from "node:stream";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { McpProtocol, type McpToolDef } from "./protocol.js";
-import { createMcpProtocol, resolveMcpMaxMs } from "./server.js";
+import {
+  capResultText,
+  createMcpProtocol,
+  createMcpTools,
+  resolveMcpMaxMs,
+  runMcpStdio,
+} from "./server.js";
 import { createDeepResearchTool } from "../tools/deep-research.js";
 
 type Notify = Record<string, any>;
@@ -214,5 +221,204 @@ describe("MCP max-seconds clamp env (#118)", () => {
     expect(Date.now() - started).toBeLessThan(5_000);
     const text = result.content[0]!.text;
     expect(text).toContain("partial: the deadline hit");
+  });
+});
+
+describe("MCP generic clamp for every call (F2)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("non-deep call gets a normal isError cap result at the deadline, not a silent drop", async () => {
+    const sink: Notify[] = [];
+    let sawReason: unknown;
+    const tool: McpToolDef = {
+      name: "fetch_page",
+      description: "x",
+      inputSchema: {
+        type: "object",
+        properties: { url: { type: "string" } },
+        required: ["url"],
+      },
+      // Ignores its signal and resolves after 5s: the clamp must still answer at ~1s.
+      execute: (_id, _p, signal) =>
+        new Promise((resolve) => {
+          signal?.addEventListener("abort", () => {
+            sawReason = signal.reason;
+          });
+          setTimeout(() => resolve({ text: "late", isError: false }), 5_000).unref?.();
+        }),
+    };
+    const p = protocolWith(tool, sink);
+    await init(p);
+    const started = Date.now();
+    const [res] = await p.handle(
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "fetch_page", arguments: { url: "http://127.0.0.1:9/slow" } },
+      },
+      undefined,
+      { clampDeadline: Date.now() + 1_000, clampMs: 1_000 },
+    );
+    expect(Date.now() - started).toBeLessThan(3_000);
+    expect(res.result?.isError).toBe(true);
+    const text = (res.result!.content as Array<{ text: string }>)[0].text;
+    expect(text).toContain("Timed out: server time cap (1s) reached");
+    expect(sawReason).toBe("clamp");
+  }, 15_000);
+
+  it("queued deep call gets only the remaining budget measured from arrival", async () => {
+    vi.stubEnv("PI_RESEARCH_MCP_MAX_SECONDS", "2");
+    const slow: McpToolDef = {
+      name: "search_web",
+      description: "x",
+      inputSchema: {
+        type: "object",
+        properties: { query: { type: "string" } },
+        required: ["query"],
+      },
+      execute: () =>
+        new Promise((resolve) =>
+          setTimeout(() => resolve({ text: "slow ok", isError: false }), 1_500),
+        ),
+    };
+    const deep = createDeepResearchTool({
+      searchWeb: async () => ({
+        payload: {
+          query: "q",
+          engine: "fake",
+          results: [
+            { title: "T", url: "https://example.com/a", snippet: "widget cache", engine: "fake" },
+          ],
+          fallbacks: [],
+          tried: [],
+          filters: { domains: "none" as const, recency: "none" as const },
+          provenance: "untrusted_web_data" as const,
+        },
+        isError: false,
+      }),
+      readPage: (_url: string, opts?: { signal?: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          opts?.signal?.addEventListener("abort", () =>
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" })),
+          );
+        }),
+    } as never);
+    const [deepDef] = createMcpTools(["deep_research"], { deepResearchTool: deep });
+    const protocol = new McpProtocol([slow, deepDef], { name: "t", version: "1" });
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const lines: string[] = [];
+    output.setEncoding("utf8");
+    output.on("data", (chunk: string) => {
+      lines.push(chunk);
+    });
+    const served = runMcpStdio(input, output, protocol);
+    const send = (m: unknown) => input.write(`${JSON.stringify(m)}\n`);
+    send({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "t", version: "1" },
+      },
+    });
+    const t0 = Date.now();
+    send({
+      jsonrpc: "2.0",
+      id: 10,
+      method: "tools/call",
+      params: { name: "search_web", arguments: { query: "a" } },
+    });
+    send({
+      jsonrpc: "2.0",
+      id: 11,
+      method: "tools/call",
+      params: { name: "search_web", arguments: { query: "b" } },
+    });
+    send({
+      jsonrpc: "2.0",
+      id: 12,
+      method: "tools/call",
+      params: { name: "deep_research", arguments: { query: "widget cache" } },
+    });
+    const waitForId = async (id: number) => {
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline) {
+        const joined = lines.join("");
+        const hit = joined
+          .split("\n")
+          .filter(Boolean)
+          .map((l) => JSON.parse(l) as Record<string, any>)
+          .find((m) => m.id === id);
+        if (hit) return hit;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      throw new Error(`no response for id ${id}; lines=${lines.join("")}`);
+    };
+    const deepRes = await waitForId(12);
+    const elapsed = Date.now() - t0;
+    input.end();
+    await served;
+    // Slots busy ~1.5s of the 2s clamp: the deep call had ~0.5s left, so its
+    // partial Digest lands well under a fresh 2s budget from execute start.
+    expect(elapsed).toBeLessThan(3_500);
+    // Nothing gathered before the deadline, so the partial Digest is an error
+    // result (existing outcome rule) — the point is it landed at arrival+2s.
+    expect(deepRes.result?.isError).toBe(true);
+    expect(deepRes.result?.content?.[0]?.text ?? "").toContain("partial: the deadline hit");
+  }, 15_000);
+});
+
+describe("MCP 32k truncation is boundary-aware (F3)", () => {
+  it("multi-line text is cut at a line boundary with the marker, within cap", () => {
+    const text = Array.from({ length: 4_000 }, (_, i) => `line ${i} has some words in it`).join(
+      "\n",
+    );
+    const capped = capResultText(text);
+    expect(capped.length).toBeLessThanOrEqual(32_000);
+    expect(capped).toContain("[truncated to fit the MCP result cap]");
+    const body = capped.split("\n[truncated")[0];
+    const lastLine = body.split("\n").at(-1)!;
+    expect(lastLine).toMatch(/^line \d+ has some words in it$/);
+  });
+
+  it("single-line text is cut at a sentence boundary when one exists", () => {
+    const text = Array.from({ length: 2_000 }, (_, i) => `Sentence number ${i} ends here.`).join(
+      " ",
+    );
+    const capped = capResultText(text);
+    expect(capped.length).toBeLessThanOrEqual(32_000);
+    const body = capped.split("\n[truncated")[0];
+    expect(body.endsWith(".")).toBe(true);
+    expect(body).not.toMatch(/\d$/);
+  });
+
+  it("text within the cap is unchanged", () => {
+    expect(capResultText("short")).toBe("short");
+  });
+});
+
+describe("SERVER_INFO version (F12)", () => {
+  it("reports the package.json version", async () => {
+    const pkg = (await import("../../package.json", { with: { type: "json" } })).default as {
+      version: string;
+    };
+    const p = createMcpProtocol();
+    const [res] = await p.handle({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "t", version: "1" },
+      },
+    });
+    expect((res.result!.serverInfo as { version: string }).version).toBe(pkg.version);
   });
 });

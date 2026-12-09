@@ -174,7 +174,7 @@ Keys are read from the environment on every call; there is no config file.
 
 `search_web` asks one Engine at a time and moves to the next on failure or an empty answer. The default `auto` order puts keyed Engines first (Exa, Tavily, Parallel, TinyFish), then keyless ones last (SearXNG when `SEARXNG_URL` is set, Exa MCP), so search keeps working when every key is out of quota. DuckDuckGo runs only when you list it in `WEB_SEARCH_ENGINES` or name it explicitly (`engine: "duckduckgo"` / `--engine duckduckgo`).
 
-A failure is remembered in memory for that Engine, so the next call does not repeat a request that cannot succeed; each CLI call is a new process and starts every Engine fresh. Error kinds, durations, named-Engine requests, and the full Payload/Rendering contract: `docs/tool-contracts.md` (`search_web`, `fetch_page`) and `docs/adr/0004-engine-fallback-state-machine.md`.
+A failure is remembered in memory for that Engine, so the next call does not repeat a request that cannot succeed; each CLI call is a new process and starts every Engine fresh. Error kinds, durations, named-Engine requests, and the full Payload/Rendering contract: `docs/tool-contracts.md` (`search_web`, `fetch_page`, `deep_research`) and `docs/adr/0004-engine-fallback-state-machine.md`.
 
 One caution: Exa MCP's terms are ambiguous for keyless use — Exa's terms restrict bots while its docs invite keyless MCP use. If you would rather not use it, drop it from the order:
 

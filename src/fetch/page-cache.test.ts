@@ -83,4 +83,11 @@ describe("page cache limits", () => {
     }
     expect(cache.get("https://a.example/")).toBeUndefined();
   });
+
+  it("canonicalizes keys: trailing-slash, case, port and fragment variants hit (F13)", () => {
+    const cache = createPageCache();
+    cache.put("https://a.example/page/", entry("https://a.example/page/", 10));
+    expect(cache.get("https://a.example/page")?.text.length).toBe(10);
+    expect(cache.get("HTTPS://A.EXAMPLE:443/page/#frag")?.text.length).toBe(10);
+  });
 });

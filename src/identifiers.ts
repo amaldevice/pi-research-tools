@@ -30,6 +30,28 @@ function stripVersion(id: string): string {
   return id.replace(/v\d+$/i, "");
 }
 
+/**
+ * Normalized DOI dedup key (F9): lowercase bare DOI — `doi:` prefix and
+ * doi.org URL stripped via `normalizeDoi` when it parses, else the same
+ * stripping applied bare (matches search.ts `paperKeys`).
+ */
+export function doiKey(doi: string): string {
+  const normalized = normalizeDoi(doi);
+  if (normalized) return normalized.toLowerCase();
+  return doi
+    .trim()
+    .toLowerCase()
+    .replace(/^doi:\s*\/?\/?/i, "")
+    .replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")
+    .replace(/^doi:\s*/i, "")
+    .trim();
+}
+
+/** Normalized arXiv id dedup key (F9): lowercase, version suffix stripped. */
+export function arxivKey(id: string): string {
+  return id.trim().toLowerCase().replace(/v\d+$/, "");
+}
+
 function isArxivId(value: string): boolean {
   return ARXIV_MODERN.test(value) || ARXIV_LEGACY.test(value);
 }

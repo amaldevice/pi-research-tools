@@ -578,7 +578,9 @@ non-destructive, idempotent, open-world annotations on the core five). `pi-resea
 in canonical order. `download_paper` is reachable only via `all` or its own name, and is the one
 tool not annotated read-only (it writes a PDF).
 
-**One channel.** Every result is the Rendering in `content`, capped at 32,000 characters; the
+**One channel.** Every result is the Rendering in `content`, capped at 32,000 characters
+(cut at a paragraph, line, or sentence boundary when one exists, never mid-word or
+mid-sentence); the
 server sends no `structuredContent` and declares no `outputSchema` on any tool, so no client
 sees the same Digest twice. (The pi/CLI surfaces keep both channels; ADR 0007's "each channel
 carries the whole Digest" holds because the Rendering alone does.)
@@ -604,6 +606,9 @@ Progress does not extend the clamp below.
 `deep`-depth clock), anything else falls back to 55 s with a note on stderr. This is below the
 60 s timeout several clients use, so a `standard` call fits instead of being abandoned at the
 edge. A deadline-hit `deep_research` therefore returns its partial Digest, not an error.
+The clamp is measured from call arrival (queue wait counts): a queued `deep_research`
+gets only the remaining budget, and a non-deep call that hits the cap returns a normal
+`isError` result saying the server time cap was reached.
 
 **Lifecycle.** The client starts the process; the process exits on stdin close, `SIGTERM` or
 `SIGINT`, aborting in-flight (and queued) calls first with a short grace to settle. At most two

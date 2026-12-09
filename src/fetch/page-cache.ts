@@ -16,20 +16,19 @@
  * `readFullTextPage`). Because `fetch_page` only knows the requested URL
  * before fetching, the requested URL is stored as an alias key pointing at
  * the same entry when it differs from the final URL. The entry's size is
- * counted once. Recency is updated on `get`.
+ * counted once. Recency is updated on `get`. Keys are canonicalized with
+ * `canonicalUrlKey` (F13), so scheme/host/port/trailing-slash variants hit.
  *
  * The cache is a per-process module singleton by default: resident hosts
  * (pi in-process, the MCP server) benefit across calls, while one-shot CLI
  * processes simply do not reuse entries across invocations.
  */
 
-/** A cached full-text page: exactly what `readFullTextPage` returns. */
-export interface CachedPage {
-  title: string;
-  text: string;
-  contentType: string;
-  finalUrl: string;
-}
+import { canonicalUrlKey } from "../engines/shared.js";
+import type { FullTextPage } from "./page-read.js";
+
+/** A cached full-text page: exactly what `readFullTextPage` returns (F12). */
+export type CachedPage = FullTextPage;
 
 export interface PageCacheOptions {
   /** Clock seam for tests; defaults to `Date.now`. */
@@ -70,9 +69,9 @@ export class PageCache {
     }
   }
 
-  /** Look up a page by requested or final URL; refreshes recency on a hit. */
+  /** Look up a page by requested or final URL; refreshes recency on a hit. Keys are canonicalized (F13). */
   get(url: string): CachedPage | undefined {
-    const entry = this.#byKey.get(url);
+    const entry = this.#byKey.get(canonicalUrlKey(url));
     if (!entry) return undefined;
     if (this.#now() >= entry.expiresAt) {
       this.#remove(entry);
@@ -94,7 +93,7 @@ export class PageCache {
   put(requestedUrl: string, page: CachedPage): void {
     if (page.text.length > PAGE_CACHE_MAX_PAGE_CHARS) return;
     this.#purgeExpired();
-    const keys = new Set([page.finalUrl, requestedUrl]);
+    const keys = new Set([canonicalUrlKey(page.finalUrl), canonicalUrlKey(requestedUrl)]);
     for (const key of keys) {
       const existing = this.#byKey.get(key);
       if (existing) this.#remove(existing);

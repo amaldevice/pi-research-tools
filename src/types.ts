@@ -170,7 +170,7 @@ export const DeepSource = Type.Object({
   number: Type.Number(),
   url: Type.String(),
   title: Type.String(),
-  kind: Type.String({ description: '"web" or "academic".' }),
+  kind: Type.Union([Type.Literal("web"), Type.Literal("academic")]),
   engine: Type.Optional(
     Type.String({ description: "Web sources only; academic sources carry providers instead." }),
   ),
@@ -231,8 +231,8 @@ export type DeepStats = Static<typeof DeepStats>;
 export const DeepResearchPayload = Type.Object({
   query: Type.String(),
   subQueries: Type.Array(DeepSubQuery),
-  depth: Type.String(),
-  sourceKinds: Type.Array(Type.String()),
+  depth: Type.Union([Type.Literal("quick"), Type.Literal("standard"), Type.Literal("deep")]),
+  sourceKinds: Type.Array(Type.Union([Type.Literal("web"), Type.Literal("academic")])),
   passages: Type.Array(DeepPassage),
   sources: Type.Array(DeepSource),
   skipped: Type.Object({
