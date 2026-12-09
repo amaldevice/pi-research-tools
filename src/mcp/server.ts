@@ -156,12 +156,12 @@ export function createMcpTools(
   const byName: Record<string, McpToolDef> = {
     search_web: adaptTool(
       searchWebTool as unknown as AdaptableTool,
-      "Search the open web through web search Engines with fallback. Returns an untrusted-content rendering with results (title, URL, snippet). Use academic_search for papers.",
+      "Search the open web via search Engines with fallback. Returns an untrusted-content rendering (title, URL, snippet). Use academic_search for papers.",
       READ_ONLY_ANNOTATIONS,
     ),
     fetch_page: adaptTool(
       fetchPage as unknown as AdaptableTool,
-      "Fetch a URL and return its text/markdown content (untrusted web data). http/https only; maxChars defaults to 12000, capped at 30000 here. Use search_web to find URLs.",
+      "Fetch a URL's text/markdown (untrusted web data). http/https only; maxChars defaults to 12000, capped at 30000. Use search_web to find URLs.",
       READ_ONLY_ANNOTATIONS,
       {
         inputSchema: fetchPageMcpSchema(fetchPage),
@@ -170,17 +170,17 @@ export function createMcpTools(
     ),
     deep_research: adaptTool(
       deepResearch as unknown as AdaptableTool,
-      "Research a question across web search and page reading; returns a bounded Digest of ranked Passages grouped under numbered sources. Untrusted web data; the server caps time (default 55s) to fit client timeouts.",
+      "Research a question via web search/page reading; returns a bounded Digest of ranked Passages under numbered sources. Untrusted; server caps time (default 55s) for client timeouts.",
       READ_ONLY_ANNOTATIONS,
     ),
     academic_search: adaptTool(
       academicSearchTool as unknown as AdaptableTool,
-      "Search academic papers across arXiv, Semantic Scholar, OpenAlex, Crossref, GARUDA and IEEE (auto fans out and merges/dedups), or pick one provider.",
+      "Search academic papers (arXiv, Semantic Scholar, OpenAlex, Crossref, GARUDA, IEEE; auto fan-out merges/dedups), or pick one provider.",
       READ_ONLY_ANNOTATIONS,
     ),
     paper_detail: adaptTool(
       paperDetailTool as unknown as AdaptableTool,
-      "Resolve a DOI, arXiv id, GARUDA id, ieee:<n> or paper URL to one complete record: title, authors, abstract, venue, year, DOI, links.",
+      "Resolve a DOI, arXiv id, GARUDA id, ieee:<n> or paper URL to one record: title, authors, abstract, venue, year, DOI, links.",
       READ_ONLY_ANNOTATIONS,
     ),
     cite: adaptTool(
