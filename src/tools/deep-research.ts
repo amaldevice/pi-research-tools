@@ -2,7 +2,12 @@ import { Type } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { BlockedAddressCheck } from "../fetch/http-client.js";
 import { HttpStatusError } from "../fetch/http-client.js";
-import { readFullTextPage } from "../fetch/page-read.js";
+import {
+  readFullTextPage,
+  type FullTextPage,
+  type ReadFullTextPageOptions,
+} from "../fetch/page-read.js";
+import { canonicalUrlKey } from "../engines/shared.js";
 import { UNTRUSTED_WEB_BANNER, hintFor } from "../render.js";
 import {
   ENGINE_ERROR_KINDS,
@@ -21,8 +26,118 @@ export const DEEP_DEFAULT_MAX_CHARS = 8_000;
 export const DEEP_MAX_MAX_CHARS = 30_000;
 /** Thin-page threshold mirrors fetch_page's definition (under 200 extracted chars). */
 const THIN_PAGE_CHARS = 200;
-const MAX_PAGES = 6;
 const PAGE_TIMEOUT_MS = 10_000;
+/** Reciprocal-rank fusion constant (standard RRF k=60; not specified by ADR 0007). */
+const RRF_K = 60;
+/** Search-phase concurrency is fixed at 3 (spec #107 Pipeline). */
+const SEARCH_CONCURRENCY = 3;
+const MAX_HOST_PAGES = 2;
+const MAX_CALLER_QUERIES = 8;
+
+export type DeepDepth = "quick" | "standard" | "deep";
+
+/**
+ * The depth table (#107 Pipeline, #111): mechanical Sub-query cap, pages read,
+ * wall clock, read concurrency, PDF cap. The wall clock is enforced by #113;
+ * until #112 lands mechanical expansion, a call with no caller `queries`
+ * runs the query verbatim (1 Sub-query) at every depth.
+ */
+export const DEEP_DEPTHS: Record<
+  DeepDepth,
+  {
+    subQueryCap: number;
+    pageCap: number;
+    wallClockMs: number;
+    readConcurrency: number;
+    pdfCap: number;
+  }
+> = {
+  quick: { subQueryCap: 1, pageCap: 6, wallClockMs: 20_000, readConcurrency: 4, pdfCap: 1 },
+  standard: { subQueryCap: 3, pageCap: 15, wallClockMs: 60_000, readConcurrency: 6, pdfCap: 2 },
+  deep: { subQueryCap: 5, pageCap: 30, wallClockMs: 120_000, readConcurrency: 8, pdfCap: 3 },
+};
+
+/** Binary/non-text URL extensions skipped at page-choice time (PDFs are capped, not skipped). */
+const NON_TEXT_EXTENSIONS = new Set([
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "webp",
+  "svg",
+  "ico",
+  "bmp",
+  "tif",
+  "tiff",
+  "avif",
+  "heic",
+  "zip",
+  "tar",
+  "gz",
+  "bz2",
+  "xz",
+  "7z",
+  "rar",
+  "mp3",
+  "wav",
+  "ogg",
+  "flac",
+  "m4a",
+  "mp4",
+  "webm",
+  "mov",
+  "avi",
+  "mkv",
+  "exe",
+  "dll",
+  "bin",
+  "dmg",
+  "pkg",
+  "deb",
+  "rpm",
+  "iso",
+  "img",
+  "woff",
+  "woff2",
+  "ttf",
+  "otf",
+  "eot",
+  "doc",
+  "docx",
+  "xls",
+  "xlsx",
+  "ppt",
+  "pptx",
+]);
+
+function urlExtension(url: string): string {
+  try {
+    const segment = new URL(url).pathname.split("/").pop() ?? "";
+    const dot = segment.lastIndexOf(".");
+    return dot > 0 ? segment.slice(dot + 1).toLowerCase() : "";
+  } catch {
+    return "";
+  }
+}
+
+/** Run `fn` over items with at most `limit` in flight; results keep input order. */
+async function mapPool<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = [];
+  results.length = items.length;
+  let next = 0;
+  const workers = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i], i);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
 const MIN_BLOCK_CHARS = 40;
 const CHUNK_CHARS = 400;
 const RELEVANCE_FLOOR = 0.3;
@@ -40,6 +155,8 @@ export interface DeepResearchDeps {
   searchWeb?: (params: WebSearchParams) => ReturnType<typeof searchWeb>;
   /** Per-page read deadline in ms; defaults to 10s. */
   pageTimeoutMs?: number;
+  /** Page-read seam; defaults to the full-text HTTP read. */
+  readPage?: (url: string, options?: ReadFullTextPageOptions) => Promise<FullTextPage>;
 }
 
 /** Mirror fetch_page's maxChars convention: default when unset/invalid, clamped to the maximum. */
@@ -301,16 +418,30 @@ function renderDigest(payload: DeepResearchPayloadType, seconds: string, isError
 
 export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
   const runSearch = deps.searchWeb ?? searchWeb;
+  const runRead = deps.readPage ?? readFullTextPage;
   return {
     name: "deep_research",
     label: "Deep Research",
     description:
       "Research a question through web search and page reading, returning a Digest of ranked " +
-      "Passages grouped under numbered sources (tracer: one Sub-query, up to 6 pages read). " +
+      "Passages grouped under numbered sources. depth (quick/standard/deep) sets pages read " +
+      "(6/15/30); caller queries (at most 8) always run in full. " +
       "The Digest is bounded by maxChars and marked as untrusted web data.",
     promptSnippet: "Deep research a question into a bounded Digest of cited Passages",
     parameters: Type.Object({
       query: Type.String({ description: "The question; Passages are scored against it" }),
+      depth: Type.Optional(
+        StringEnum(["quick", "standard", "deep"] as const, {
+          description:
+            "How much work to do: quick 6 pages, standard (default) 15 pages, deep 30 pages",
+        }),
+      ),
+      queries: Type.Optional(
+        Type.Array(Type.String(), {
+          description:
+            "Caller Sub-queries to search (at most 8); they always run in full regardless of depth",
+        }),
+      ),
       maxChars: Type.Optional(
         Type.Number({
           description: "Maximum characters of the Digest (default 8000, maximum 30000)",
@@ -338,6 +469,8 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
       _toolCallId: string,
       params: {
         query: string;
+        depth?: DeepDepth;
+        queries?: string[];
         maxChars?: number;
         domains?: string[];
         excludeDomains?: string[];
@@ -347,59 +480,194 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
     ) {
       const startedAt = Date.now();
       const maxChars = effectiveMaxChars(params.maxChars);
-      // Tracer: exactly one Sub-query, the caller's query verbatim.
-      const subQueries = [{ text: params.query, origin: "caller" as const }];
+      const depthName: DeepDepth =
+        params.depth && params.depth in DEEP_DEPTHS ? params.depth : "standard";
+      const depthCfg = DEEP_DEPTHS[depthName];
+      const callerQueries = (params.queries ?? []).map((q) => q.trim()).filter(Boolean);
 
-      const search = await runSearch({
-        query: params.query,
-        numResults: 10,
-        engine: "auto",
-        domains: params.domains,
-        excludeDomains: params.excludeDomains,
-        recency: params.recency,
-        signal,
-      });
+      if (callerQueries.length > MAX_CALLER_QUERIES) {
+        const payload: DeepResearchPayloadType = {
+          query: params.query,
+          subQueries: callerQueries.map((text) => ({ text, origin: "caller" as const })),
+          depth: depthName,
+          sourceKinds: ["web"],
+          passages: [],
+          sources: [],
+          skipped: { count: 0, examples: [] },
+          partial: false,
+          errors: [
+            {
+              engine: "deep_research",
+              kind: "config",
+              message: `queries accepts at most ${MAX_CALLER_QUERIES} Sub-queries; got ${callerQueries.length}`,
+            },
+          ],
+          errorCount: 1,
+          stats: {
+            subQueries: callerQueries.length,
+            pagesAttempted: 0,
+            pagesRead: 0,
+            passages: 0,
+            durationMs: Date.now() - startedAt,
+          },
+          truncated: false,
+          droppedPassages: 0,
+          filters: { domains: "none", recency: "none" },
+          provenance: "untrusted_web_data",
+        };
+        const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
+        return {
+          content: [{ type: "text" as const, text: renderDigest(payload, seconds, true) }],
+          structuredContent: payload,
+          isError: true,
+          details: {},
+        };
+      }
 
-      const attempted = search.payload.results.slice(0, MAX_PAGES);
-      const skippedResults = search.payload.results.slice(MAX_PAGES);
+      // Caller Sub-queries always run in full; with none, the query runs
+      // verbatim at every depth until #112 adds mechanical expansion. The
+      // query itself stays origin "caller" (as in the #110 tracer).
+      const subQueries =
+        callerQueries.length > 0
+          ? callerQueries.map((text) => ({ text, origin: "caller" as const }))
+          : [{ text: params.query, origin: "caller" as const }];
+
+      // One shared abort signal for the whole search phase, derived from the
+      // caller's. Engine cooldown state lives in the shared in-memory module
+      // state (engines/state.ts), so sub-queries through searchWeb share it.
+      const searchController = new AbortController();
+      if (signal?.aborted) searchController.abort();
+      signal?.addEventListener("abort", () => searchController.abort(), { once: true });
+
+      const searches = await mapPool(subQueries, SEARCH_CONCURRENCY, (sq) =>
+        runSearch({
+          query: sq.text,
+          numResults: 10,
+          engine: "auto",
+          domains: params.domains,
+          excludeDomains: params.excludeDomains,
+          recency: params.recency,
+          signal: searchController.signal,
+        }),
+      );
+      const anySearchFailed = searches.some((s) => s.isError);
+
+      // Page choice: merge by canonical URL, reciprocal-rank fusion across
+      // Sub-query lists, at most 2 pages per host, skip non-text extensions,
+      // cap PDFs by depth, then the top N by depth.
+      interface MergedResult {
+        url: string;
+        title: string;
+        snippet: string;
+        engine: string;
+        date?: string;
+        domain: string;
+        score: number;
+        bestRank: number;
+        order: number;
+      }
+      const merged = new Map<string, MergedResult>();
+      let mergeOrder = 0;
+      for (const search of searches) {
+        const seenInList = new Set<string>();
+        for (const [idx, result] of search.payload.results.entries()) {
+          const rank = idx + 1;
+          const key = canonicalUrlKey(result.url);
+          let entry = merged.get(key);
+          if (!entry) {
+            entry = {
+              url: result.url,
+              title: result.title || result.url,
+              snippet: result.snippet,
+              engine: search.payload.engine ?? result.engine,
+              date: result.publishedDate,
+              domain: domainOf(result.url),
+              score: 0,
+              bestRank: rank,
+              order: mergeOrder++,
+            };
+            merged.set(key, entry);
+          }
+          if (!seenInList.has(key)) {
+            seenInList.add(key);
+            entry.score += 1 / (RRF_K + rank);
+            entry.bestRank = Math.min(entry.bestRank, rank);
+            if (!entry.snippet && result.snippet) entry.snippet = result.snippet;
+          }
+        }
+      }
+      const fused = [...merged.values()].sort(
+        (a, b) => b.score - a.score || a.bestRank - b.bestRank || a.order - b.order,
+      );
+      const attempted: MergedResult[] = [];
+      const skippedResults: { url: string; title: string; reason: string }[] = [];
+      const hostCounts = new Map<string, number>();
+      let pdfCount = 0;
+      for (const entry of fused) {
+        const ext = urlExtension(entry.url);
+        const isPdf = ext === "pdf";
+        let reason: string | undefined;
+        if (attempted.length >= depthCfg.pageCap) reason = "over the page limit";
+        else if (NON_TEXT_EXTENSIONS.has(ext)) reason = "non-text extension";
+        else if (isPdf && pdfCount >= depthCfg.pdfCap) reason = "over the PDF limit";
+        else if ((hostCounts.get(entry.domain) ?? 0) >= MAX_HOST_PAGES)
+          reason = "over the per-host limit";
+        if (reason) {
+          skippedResults.push({ url: entry.url, title: entry.title, reason });
+          continue;
+        }
+        attempted.push(entry);
+        hostCounts.set(entry.domain, (hostCounts.get(entry.domain) ?? 0) + 1);
+        if (isPdf) pdfCount++;
+      }
+
       const sourcesInOrder: CandidateSource[] = [];
       const chunks: Chunk[] = [];
       let pagesRead = 0;
 
-      for (const [pageIndex, result] of attempted.entries()) {
+      const readOutcomes = await mapPool(attempted, depthCfg.readConcurrency, async (result) => {
         const base: CandidateSource = {
           url: result.url,
           title: result.title || result.url,
-          engine: search.payload.engine ?? result.engine,
+          engine: result.engine,
           status: "read",
-          date: result.publishedDate,
-          domain: domainOf(result.url),
+          date: result.date,
+          domain: result.domain,
         };
         try {
-          const page = await readFullTextPage(result.url, {
+          const page = await runRead(result.url, {
             isBlockedAddress: deps.isBlockedAddress,
             timeoutMs: deps.pageTimeoutMs ?? PAGE_TIMEOUT_MS,
             signal,
           });
-          pagesRead++;
-          if (page.text.length < THIN_PAGE_CHARS) {
-            // Thin page: the search snippet is the only candidate.
-            base.status = "snippet";
-            base.snippet = result.snippet;
-            sourcesInOrder.push(base);
-            chunks.push(...chunkText(result.snippet, pageIndex, chunks.length, true));
-          } else {
-            base.title = page.title || base.title;
-            sourcesInOrder.push(base);
-            chunks.push(...chunkText(page.text, pageIndex, chunks.length, false));
-          }
+          return { base, text: page.text, pageTitle: page.title };
         } catch (error) {
           base.status = "failed";
           base.reason =
             error instanceof HttpStatusError
               ? `HTTP ${error.status} for ${result.url}`
               : messageOf(error);
+          return { base, text: undefined, pageTitle: "" };
+        }
+      });
+      for (const [pageIndex, outcome] of readOutcomes.entries()) {
+        const { base } = outcome;
+        if (outcome.text === undefined) {
           sourcesInOrder.push(base);
+          continue;
+        }
+        pagesRead++;
+        const result = attempted[pageIndex];
+        if (outcome.text.length < THIN_PAGE_CHARS) {
+          // Thin page: the search snippet is the only candidate.
+          base.status = "snippet";
+          base.snippet = result.snippet;
+          sourcesInOrder.push(base);
+          chunks.push(...chunkText(result.snippet, pageIndex, chunks.length, true));
+        } else {
+          base.title = outcome.pageTitle || base.title;
+          sourcesInOrder.push(base);
+          chunks.push(...chunkText(outcome.text, pageIndex, chunks.length, false));
         }
       }
 
@@ -432,7 +700,7 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
       // Deduplicated Engine errors (ADR 0004), capped at 5 listed plus a total count.
       const seenErrors = new Set<string>();
       const allErrors: DeepResearchPayloadType["errors"] = [];
-      for (const fallback of search.payload.fallbacks) {
+      for (const fallback of searches.flatMap((s) => s.payload.fallbacks)) {
         const key = `${fallback.engine} ${fallback.kind} ${fallback.message}`;
         if (seenErrors.has(key)) continue;
         seenErrors.add(key);
@@ -485,21 +753,17 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
         return {
           query: params.query,
           subQueries,
-          depth: "standard",
+          depth: depthName,
           sourceKinds: ["web"],
           passages: renumbered,
           sources: orderedSources,
           skipped: {
             count: skippedResults.length,
-            examples: skippedResults.slice(0, MAX_SKIPPED_EXAMPLES).map((r) => ({
-              url: r.url,
-              title: r.title,
-              reason: "over the page limit",
-            })),
+            examples: skippedResults.slice(0, MAX_SKIPPED_EXAMPLES),
           },
-          partial: search.isError,
-          ...(search.isError
-            ? { partialReason: "the Sub-query got no answer from any Engine" }
+          partial: anySearchFailed,
+          ...(anySearchFailed
+            ? { partialReason: "a Sub-query got no answer from any Engine" }
             : {}),
           errors: allErrors.slice(0, MAX_ERRORS_LISTED),
           errorCount: allErrors.length,
@@ -512,7 +776,7 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
           },
           truncated: dropped > 0,
           droppedPassages: dropped,
-          filters: search.payload.filters,
+          filters: searches[0]?.payload.filters ?? { domains: "none", recency: "none" },
           provenance: "untrusted_web_data",
         };
       };
@@ -546,7 +810,7 @@ export function createDeepResearchTool(deps: DeepResearchDeps = {}) {
 
       const gathered = payload.passages.length > 0;
       const failedSomething =
-        search.isError ||
+        anySearchFailed ||
         (attempted.length > 0 && sourcesInOrder.every((s) => s.status === "failed"));
       const isError = !gathered && failedSomething;
 

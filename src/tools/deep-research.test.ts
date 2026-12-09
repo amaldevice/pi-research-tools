@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import { Value } from "typebox/value";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { resetEngineState } from "../web-search.js";
+import { resetEngineState, type WebSearchParams } from "../web-search.js";
 import { createDeepResearchTool, type DeepResearchPayload } from "./deep-research.js";
 
 /** Loopback page server: path -> {status, body, type} registered per test. */
@@ -40,6 +40,70 @@ function tool() {
 
 async function run(params: Parameters<ReturnType<typeof tool>["execute"]>[1]) {
   const result = await tool().execute("call-1", params);
+  return {
+    result,
+    payload: result.structuredContent as DeepResearchPayload,
+    text: result.content[0].text as string,
+  };
+}
+
+/** Distinct-vocabulary relevant text per seed (qualifies for Passages, survives near-dup removal). */
+function syntheticText(seed: string): string {
+  const sentences = [0, 1, 2].map(
+    (i) =>
+      `widget cache ${seed}alpha${i} ${seed}beta${i} provides detailed widget cache guidance for engineers.`,
+  );
+  return `# ${seed}\n\n${sentences.join(" ")}`;
+}
+
+function syntheticResult(url: string) {
+  return { title: url, url, snippet: "s", engine: "stub" };
+}
+
+/** searchWeb stub: resultsFor(query) decides each Sub-query's list; records calls. */
+function stubSearchWeb(resultsFor: (query: string) => unknown[], opts: { failFor?: string } = {}) {
+  const calls: WebSearchParams[] = [];
+  const searchWeb = async (params: WebSearchParams) => {
+    calls.push(params);
+    if (opts.failFor === params.query) {
+      return {
+        payload: {
+          query: params.query,
+          engine: null,
+          results: [],
+          fallbacks: [{ engine: "exa", kind: "rate_limit", message: "slow down" }],
+          tried: ["exa"],
+          filters: { domains: "none" as const, recency: "none" as const },
+          provenance: "untrusted_web_data" as const,
+        },
+        isError: true,
+      };
+    }
+    return {
+      payload: {
+        query: params.query,
+        engine: "stub",
+        results: resultsFor(params.query),
+        fallbacks: [],
+        tried: ["stub"],
+        filters: { domains: "none" as const, recency: "none" as const },
+        provenance: "untrusted_web_data" as const,
+      },
+      isError: false,
+    };
+  };
+  return { calls, searchWeb };
+}
+
+function syntheticTool(deps: Record<string, unknown>) {
+  return createDeepResearchTool(deps as never);
+}
+
+async function runSynthetic(
+  t: ReturnType<typeof createDeepResearchTool>,
+  params: Parameters<typeof t.execute>[1],
+) {
+  const result = await t.execute("call-1", params);
   return {
     result,
     payload: result.structuredContent as DeepResearchPayload,
@@ -194,6 +258,8 @@ describe("deep_research Digest tracer", () => {
 
     expect(payload.passages.length).toBeLessThanOrEqual(12);
     expect(payload.passages.length).toBeGreaterThan(5); // two domains lift the per-domain cap
+    // Page choice (#111) allows at most 2 pages per host, so only 4 of the 6 are attempted.
+    expect(payload.stats.pagesAttempted).toBe(4);
   });
 
   it("bounds the Rendering by maxChars, dropping lowest-ranked Passages whole", async () => {
@@ -262,15 +328,22 @@ describe("deep_research Digest tracer", () => {
     expect(payload.partial).toBe(false);
   });
 
-  it("summarises skipped pages beyond the 6 read", async () => {
+  it("summarises skipped pages beyond the 6 read at quick depth", async () => {
     const results: unknown[] = [];
     for (let i = 0; i < 8; i++) {
-      page(`/skip-${i}`, `# P${i}\n\n${block(`skip${i}`, 4)}`);
-      results.push({ title: `P${i}`, url: hostUrl("a", `/skip-${i}`), text: "s" });
+      results.push(syntheticResult(`https://host${i}.example/p${i}`));
     }
-    stubEngine(results);
-
-    const { payload, text } = await run({ query: "widget cache" });
+    const { searchWeb } = stubSearchWeb(() => results);
+    const readPage = async (url: string) => ({
+      title: url,
+      text: syntheticText(`skip${url}`),
+      contentType: "text/markdown",
+      finalUrl: url,
+    });
+    const { payload, text } = await runSynthetic(syntheticTool({ searchWeb, readPage }), {
+      query: "widget cache",
+      depth: "quick",
+    });
 
     expect(payload.skipped.count).toBe(2);
     expect(payload.skipped.examples.length).toBeLessThanOrEqual(5);
@@ -314,5 +387,235 @@ describe("deep_research Digest tracer", () => {
     expect(text.startsWith("Untrusted web content.")).toBe(true);
     expect(text).toContain("auth");
     expect(text).toContain("EXA_API_KEY");
+  });
+});
+
+describe("deep_research depth, queries and page choice (#111)", () => {
+  function readAll() {
+    const readOrder: string[] = [];
+    const readPage = async (url: string) => {
+      readOrder.push(url);
+      return {
+        title: url,
+        text: syntheticText(url.replace(/[^a-z0-9]/gi, "")),
+        contentType: "text/markdown",
+        finalUrl: url,
+      };
+    };
+    return { readOrder, readPage };
+  }
+
+  it("reads 6 / 15 / 30 pages by depth with enough distinct-host results", async () => {
+    const cases = [
+      { depth: "quick" as const, queries: undefined, cap: 6 },
+      { depth: "standard" as const, queries: ["q1", "q2"], cap: 15 },
+      { depth: "deep" as const, queries: ["q1", "q2", "q3"], cap: 30 },
+    ];
+    for (const { depth, queries, cap } of cases) {
+      const { searchWeb } = stubSearchWeb((q) =>
+        Array.from({ length: 10 }, (_, i) =>
+          syntheticResult(`https://${q}-host${i}.example/p${i}`),
+        ),
+      );
+      const { readPage } = readAll();
+      const { payload } = await runSynthetic(syntheticTool({ searchWeb, readPage }), {
+        query: "widget cache",
+        depth,
+        ...(queries ? { queries } : {}),
+      });
+      expect(payload.depth).toBe(depth);
+      expect(payload.stats.pagesAttempted).toBe(cap);
+    }
+  });
+
+  it("runs caller queries in full even at quick, still capping pages at the depth's cap", async () => {
+    const { calls, searchWeb } = stubSearchWeb((q) =>
+      Array.from({ length: 10 }, (_, i) => syntheticResult(`https://${q}h${i}.example/p${i}`)),
+    );
+    const { readPage } = readAll();
+    const { payload } = await runSynthetic(syntheticTool({ searchWeb, readPage }), {
+      query: "widget cache",
+      depth: "quick",
+      queries: ["alpha query", "bravo query", "charlie query"],
+      domains: ["example.com"],
+    });
+
+    expect(payload.stats.subQueries).toBe(3);
+    expect(payload.subQueries).toEqual([
+      { text: "alpha query", origin: "caller" },
+      { text: "bravo query", origin: "caller" },
+      { text: "charlie query", origin: "caller" },
+    ]);
+    expect(calls.map((c) => c.query)).toEqual(["alpha query", "bravo query", "charlie query"]);
+    for (const c of calls) {
+      expect(c.engine).toBe("auto");
+      expect(c.numResults).toBe(10);
+      expect(c.domains).toEqual(["example.com"]);
+      expect(c.signal).toBe(calls[0].signal);
+    }
+    expect(payload.stats.pagesAttempted).toBe(6);
+  });
+
+  it("rejects more than 8 caller queries with a clear error and runs no search", async () => {
+    const { calls, searchWeb } = stubSearchWeb(() => []);
+    const { readPage } = readAll();
+    const { result, text } = await runSynthetic(syntheticTool({ searchWeb, readPage }), {
+      query: "widget cache",
+      queries: Array.from({ length: 9 }, (_, i) => `q${i}`),
+    });
+
+    expect(result.isError).toBe(true);
+    expect(text).toContain("at most 8");
+    expect(calls).toHaveLength(0);
+  });
+
+  it("fuses ranks across Sub-queries: a page ranked in two lists is read before top-of-one-list pages", async () => {
+    const x = "https://x.example/top1";
+    const a = "https://a.example/shared";
+    const y = "https://y.example/top2";
+    const lists: Record<string, string[]> = { first: [x, a], second: [y, a] };
+    const { searchWeb } = stubSearchWeb((q) => lists[q].map(syntheticResult));
+    const { readOrder, readPage } = readAll();
+    await runSynthetic(syntheticTool({ searchWeb, readPage }), {
+      query: "widget cache",
+      depth: "quick",
+      queries: ["first", "second"],
+    });
+
+    expect(readOrder.indexOf(a)).toBeGreaterThanOrEqual(0);
+    expect(readOrder.indexOf(a)).toBeLessThan(readOrder.indexOf(x));
+    expect(readOrder.indexOf(a)).toBeLessThan(readOrder.indexOf(y));
+  });
+
+  it("allows at most 2 pages per host", async () => {
+    const { searchWeb } = stubSearchWeb(() =>
+      [
+        "https://same.example/1",
+        "https://same.example/2",
+        "https://same.example/3",
+        "https://same.example/4",
+        "https://other.example/1",
+      ].map(syntheticResult),
+    );
+    const { readOrder, readPage } = readAll();
+    const { payload } = await runSynthetic(syntheticTool({ searchWeb, readPage }), {
+      query: "widget cache",
+      depth: "quick",
+    });
+
+    expect(readOrder.filter((u) => u.includes("same.example"))).toHaveLength(2);
+    expect(payload.skipped.count).toBe(2);
+    expect(payload.skipped.examples.some((e) => e.reason.includes("host"))).toBe(true);
+  });
+
+  it("caps PDFs at 1 at quick depth and skips non-text extensions", async () => {
+    const { searchWeb } = stubSearchWeb(() =>
+      [
+        "https://img.example/pic.png",
+        "https://doc1.example/a.pdf",
+        "https://doc2.example/b.pdf",
+        "https://doc3.example/c.pdf",
+        "https://arc.example/x.zip",
+        "https://page.example/html",
+      ].map(syntheticResult),
+    );
+    const { readOrder, readPage } = readAll();
+    const { payload } = await runSynthetic(syntheticTool({ searchWeb, readPage }), {
+      query: "widget cache",
+      depth: "quick",
+    });
+
+    expect(readOrder.filter((u) => u.endsWith(".pdf"))).toHaveLength(1);
+    expect(readOrder.some((u) => u.endsWith(".png") || u.endsWith(".zip"))).toBe(false);
+    expect(readOrder).toContain("https://page.example/html");
+    expect(payload.skipped.examples.some((e) => e.reason.includes("non-text"))).toBe(true);
+    expect(payload.skipped.examples.some((e) => e.reason.includes("PDF"))).toBe(true);
+  });
+
+  it("reads pages with the depth concurrency (4 at quick), never more", async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const { searchWeb } = stubSearchWeb(() =>
+      Array.from({ length: 10 }, (_, i) => syntheticResult(`https://h${i}.example/p${i}`)),
+    );
+    const readPage = async (url: string) => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 25));
+      inFlight--;
+      return {
+        title: url,
+        text: syntheticText(url.replace(/[^a-z0-9]/gi, "")),
+        contentType: "text/markdown",
+        finalUrl: url,
+      };
+    };
+    await runSynthetic(syntheticTool({ searchWeb, readPage }), {
+      query: "widget cache",
+      depth: "quick",
+    });
+
+    expect(maxInFlight).toBeLessThanOrEqual(4);
+    expect(maxInFlight).toBeGreaterThan(1);
+  });
+
+  it("one Sub-query whose Engines all fail adds errors and sets partial; others continue", async () => {
+    const { searchWeb } = stubSearchWeb(() => [syntheticResult("https://good.example/p")], {
+      failFor: "bad query",
+    });
+    const { readPage } = readAll();
+    const { result, payload } = await runSynthetic(syntheticTool({ searchWeb, readPage }), {
+      query: "widget cache",
+      queries: ["good query", "bad query"],
+    });
+
+    expect(result.isError).toBe(false);
+    expect(payload.partial).toBe(true);
+    expect(payload.errors).toContainEqual(
+      expect.objectContaining({ engine: "exa", kind: "rate_limit" }),
+    );
+    expect(payload.passages.length).toBeGreaterThan(0);
+    expect(payload.stats.subQueries).toBe(2);
+  });
+
+  it("shares Engine cooldown across Sub-queries: a rate-limited Engine is skipped by later Sub-queries", async () => {
+    let exaCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { query?: string };
+        const q = body.query ?? "";
+        if (String(url).includes("tavily")) {
+          return new Response(
+            JSON.stringify({
+              results: [
+                { title: "Tv", url: `https://tv-${q}.example/p`, content: "widget cache tv" },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        exaCalls++;
+        return new Response(JSON.stringify({ message: "rate limited" }), {
+          status: 429,
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    );
+    vi.stubEnv("EXA_API_KEY", "exa-key");
+    vi.stubEnv("TAVILY_API_KEY", "tavily-key");
+    vi.stubEnv("WEB_SEARCH_ENGINES", "exa,tavily");
+    const { readPage } = readAll();
+    const { payload } = await runSynthetic(syntheticTool({ readPage }), {
+      query: "widget cache",
+      depth: "standard",
+      queries: ["q-one", "q-two", "q-three", "q-four"],
+    });
+
+    // 4 Sub-queries run 3 at a time; the 4th starts after a slot frees, by
+    // which time Exa is cooling down, so it never attempts Exa.
+    expect(exaCalls).toBeLessThan(4);
+    expect(exaCalls).toBeGreaterThanOrEqual(1);
+    expect(payload.sources.some((s) => s.url.includes("tv-q-four"))).toBe(true);
   });
 });
